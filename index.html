@@ -141,6 +141,24 @@ nav svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;st
 textarea{width:100%;font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px 12px;outline:none;resize:vertical;min-height:70px}
 textarea:focus{border-color:var(--pri)}
 </style>
+<style>
+.tbl{width:100%;border-collapse:collapse}
+.tbl th{font-size:11.5px;color:var(--tx2);text-align:left;font-weight:600;padding:10px 14px;border-bottom:1px solid var(--bd);text-transform:uppercase;letter-spacing:.03em}
+.tbl td{padding:10px 14px;border-bottom:1px solid var(--bd);font-size:14px}
+.tbl tr:last-child td{border-bottom:none}
+.tbl tr.lnk{cursor:pointer}.tbl tr.lnk:hover td{background:var(--bg)}
+.tabs{display:flex;gap:4px}
+.tabs button{border:none;background:none;color:var(--tx2);font-weight:600;padding:8px 14px;border-radius:9px;font-size:14px;cursor:pointer}
+.tabs button.on{background:var(--pri-bg);color:var(--pri)}
+body.largo #app{max-width:none}
+body.largo .hdr{background:var(--card);border-bottom:1px solid var(--bd);padding:10px 28px;position:sticky;top:0;z-index:5}
+body.largo .wrap{padding:20px 28px}
+.g2{display:grid;grid-template-columns:1fr 380px;gap:20px;align-items:start}
+.g2b{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}
+.g2i{display:grid;grid-template-columns:400px 1fr;gap:20px;align-items:start}
+.info.info5{grid-template-columns:repeat(5,1fr)}
+body.largo .sheet{max-width:560px}
+</style>
 <style>.senha{position:relative}.senha input{padding-right:46px}.senha .olho{position:absolute;right:4px;top:50%;transform:translateY(-50%);border:none;background:none;color:var(--tx2);width:38px;height:38px;display:flex;align-items:center;justify-content:center;border-radius:8px}.senha .olho svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}</style>
 <style>.olho{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;cursor:pointer}.olho svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}</style>
 </head>
@@ -164,8 +182,9 @@ function verSenha(id, b){ const i = document.getElementById(id); const ver = i.t
 const ADMIN = 'admin@gustavosolucoes.com';
 const DOMINIO = 'gustavosolucoes.com';
 const DIA = 86400000;
-let SENHAS = {}, SENHAS_EM = {}, TROCAS = {}, VALOR_IND = 10, APPS = [], CLIS = [], filtro = 'todos', busca = '', unsubs = [], msgLogin = '', aberto = null, telaAtual = 'inicio', filtroInd = 'todas', achado = null;
+let PRIV = {}, ATIV = [], USO = null, ativCid = null, unsubAtiv = null, migrado = false, TROCAS = {}, VALOR_IND = 10, APPS = [], CLIS = [], filtro = 'todos', busca = '', unsubs = [], msgLogin = '', aberto = null, telaAtual = 'inicio', filtroInd = 'todas', achado = null;
 const COLECOES = {estoque: ['produtos', 'vendas', 'orcamentos']};
+const VERSAO = '7';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -214,10 +233,22 @@ function telaLogin(){
 function iniciar(){
   unsubs.forEach(u => u()); unsubs = [];
   unsubs.push(FB.onSnapshot(FB.collection(FB.db, 'apps'), s => { APPS = s.docs.map(d => ({id: d.id, ...d.data()})); render(); }, erro));
-  unsubs.push(FB.onSnapshot(FB.collection(FB.db, 'clientes'), s => { CLIS = s.docs.map(d => ({id: d.id, ...d.data()})); gerarCodigosFaltando(); render(); }, erro));
+  unsubs.push(FB.onSnapshot(FB.collection(FB.db, 'clientes'), s => { CLIS = s.docs.map(d => ({id: d.id, ...d.data()})); gerarCodigosFaltando(); migrar(); render(); }, erro));
   unsubs.push(FB.onSnapshot(FB.collection(FB.db, 'trocas'), s => { TROCAS = {}; s.docs.forEach(d => { const e = d.data().em; TROCAS[d.id] = e && e.toMillis ? e.toMillis() : (typeof e === 'number' ? e : 0); }); render(); }, e => console.error(e)));
   unsubs.push(FB.onSnapshot(FB.doc(FB.db, 'config', 'indicacao'), s => { const v = s.exists() ? Number(s.data().valor) : NaN; VALOR_IND = v > 0 ? v : 10; render(); }, e => console.error(e)));
-  unsubs.push(FB.onSnapshot(FB.collection(FB.db, 'senhas'), s => { SENHAS = {}; SENHAS_EM = {}; s.docs.forEach(d => { SENHAS[d.id] = d.data().senha; SENHAS_EM[d.id] = d.data().em || 0; }); if (aberto) render(); }, e => console.error(e)));
+  unsubs.push(FB.onSnapshot(FB.collection(FB.db, 'privado'), s => { PRIV = {}; s.docs.forEach(d => PRIV[d.id] = d.data()); if (aberto) render(); }, e => console.error(e)));
+}
+// Uma vez: tira do painel o que não deve ficar guardado (WhatsApp, senhas) e passa as anotações para a área privada.
+function migrar(){
+  if (migrado) return; migrado = true;
+  CLIS.forEach(c => {
+    const d = {};
+    if ('whats' in c) d.whats = FB.deleteField();
+    if ('notas' in c) d.notas = FB.deleteField();
+    if (!Object.keys(d).length) return;
+    (c.notas ? FB.setDoc(FB.doc(FB.db, 'privado', c.id), {notas: c.notas}, {merge: true}) : Promise.resolve()).then(() => FB.updateDoc(cliRef(c.id), d)).catch(e => console.error(e));
+  });
+  FB.getDocs(FB.collection(FB.db, 'senhas')).then(s => s.docs.forEach(d => FB.deleteDoc(FB.doc(FB.db, 'senhas', d.id)).catch(() => {}))).catch(e => console.error(e));
 }
 const appDe = id => APPS.find(a => a.id === id) || {id, nome: id, url: ''};
 const nomeApp = id => appDe(id).nome;
@@ -225,58 +256,101 @@ const cli = id => CLIS.find(c => c.id === id);
 const cliRef = id => FB.doc(FB.db, 'clientes', id);
 function situ(c){
   if (c.status === 'ativo') return {txt: 'Oficial', cls: 'ok', k: 'ativo'};
-  if (c.status === 'bloqueado') return {txt: 'Bloqueado', cls: 'err', k: 'bloqueado'};
+  if (c.status === 'bloqueado') return {txt: 'Pausado', cls: 'err', k: 'bloqueado'};
   const f = Math.ceil((c.fimTeste - Date.now()) / DIA);
   return f > 0 ? {txt: f === 1 ? 'Teste: último dia' : `Teste: ${f} dias`, cls: 'warn', k: 'teste', f} : {txt: 'Teste vencido', cls: 'err', k: 'vencido'};
 }
 const pill = s => `<span class="pill" style="background:var(--${s.cls}-bg);color:var(--${s.cls})">${s.txt}</span>`;
 const TIPOS = {info: ['📢', 'Informação', 'blue'], atualizacao: ['✨', 'Atualização', 'ok'], cobranca: ['💰', 'Cobrança', 'warn']};
-const prevAviso = (txt, tipo) => { const [ic, , cor] = TIPOS[tipo] || TIPOS.info; return `<div class="avprev" style="background:var(--${cor}-bg);color:var(--${cor})">${ic} ${esc(txt)}${tipo === 'atualizacao' ? ' <b>· botão Atualizar</b>' : ''}</div>`; };
+const prevAviso = (txt, tipo, o) => { const [ic, , cor] = TIPOS[tipo] || TIPOS.info; const n = o && o.avisoMuda ? o.avisoMuda.length : 0; return `<div class="avprev" style="background:var(--${cor}-bg);color:var(--${cor})">${ic} ${esc(txt)}${tipo === 'atualizacao' && n ? ` <u>Ver o que muda (${n})</u>` : ''}</div>`; };
 
 /* ---------- telas ---------- */
+const LARGO = () => window.matchMedia('(min-width: 900px)').matches;
+try { window.matchMedia('(min-width: 900px)').addEventListener('change', () => { if (FB.auth.currentUser) render(); }); } catch(e) {}
 function render(){
   if (!FB.auth.currentUser) return;
   if (aberto && !cli(aberto)) aberto = null;
+  document.body.classList.toggle('largo', LARGO());
   const a = document.activeElement, foco = a && a.id && a.closest && a.closest('#app') ? [a.id, a.selectionStart] : null;
   $('app').innerHTML = aberto ? telaCliente(cli(aberto)) : telaAtual === 'indicacoes' ? telaIndicacoes() : telaInicio();
   if (foco && $(foco[0])) { const i = $(foco[0]); i.focus(); try { i.setSelectionRange(foco[1], foco[1]); } catch(e) {} }
+  ligarAtividades();
 }
 function topo(){
-  return `<div class="hdr"><div class="row" style="gap:10px"><div class="logo">GS</div><div><div class="tt" style="font-size:18px">Painel</div><div class="loja">Gustavo Soluções</div></div></div>
-    <div class="row"><button class="btn s so-instalar" onclick="instalarApp()">📲 Instalar</button><button class="ic" onclick="mudarTema()" aria-label="Tema">◐</button><button class="btn s" onclick="sair()">Sair</button></div></div>`;
+  const em = telaAtual === 'indicacoes' && !aberto ? 'n' : 'i';
+  return `<div class="hdr"><div class="row" style="gap:10px;min-width:170px"><div class="logo">GS</div><div><div class="tt" style="font-size:18px">Painel</div><div class="loja">Gustavo Soluções</div></div></div>
+    ${LARGO() ? `<div class="tabs"><button class="${em === 'i' ? 'on' : ''}" onclick="irInicio()">Início</button><button class="${em === 'n' ? 'on' : ''}" onclick="irIndicacoes()">🎁 Indicações</button></div>` : ''}
+    <div class="row" style="min-width:170px;justify-content:flex-end"><button class="btn s so-instalar" onclick="instalarApp()">📲 Instalar</button><button class="ic" onclick="mudarTema()" aria-label="Tema">◐</button><button class="btn s" onclick="sair()">Sair</button></div></div>`;
+}
+function irInicio(){ telaAtual = 'inicio'; aberto = null; render(); window.scrollTo(0, 0); }
+const pillC = (t, c) => `<span class="pill" style="background:var(--${c}-bg);color:var(--${c})">${t}</span>`;
+function filtrados(){
+  return CLIS.filter(c => (filtro === 'todos' || c.app === filtro || situ(c).k === filtro || (filtro === 'atrasado' && pagInfo(c).atraso > 0)) && norm(c.nome + ' ' + c.usuario).includes(norm(busca)))
+    .sort((a, b) => (b.criadoEm || 0) - (a.criadoEm || 0));
+}
+function chipsCli(){
+  return [['todos', 'Todos'], ['teste', 'Em teste'], ['ativo', 'Oficiais'], ['atrasado', 'Atrasados'], ['vencido', 'Teste vencido'], ['bloqueado', 'Pausados']].concat(APPS.length > 1 ? APPS.map(a => [a.id, a.nome]) : [])
+    .map(([k, n]) => `<button class="chip ${filtro === k ? 'on' : ''}" onclick="filtro='${esc(k)}';render()">${esc(n)}</button>`).join('');
+}
+const buscaHtml = estilo => `<input id="buscaCli" placeholder="🔍 Buscar cliente" value="${esc(busca)}" oninput="busca=this.value;render()" style="${estilo}">`;
+function cardApps(){
+  return `<div class="card">${APPS.length ? APPS.map(a => {
+    const n = CLIS.filter(c => c.app === a.id).length;
+    return `<div class="appc"><div class="appic">📦</div><div class="info2" style="flex:1;min-width:0"><div class="nm">${esc(a.nome)}</div>
+      <div class="sb" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${n} ${n === 1 ? 'cliente' : 'clientes'} · ${esc(a.url || 'sem link')}</div>
+      ${a.aviso ? prevAviso(a.aviso, a.avisoTipo, a) : ''}
+      <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:8px">${a.url ? `<a class="btn s" style="text-decoration:none" href="${esc(a.url)}" target="_blank">🔗 Abrir</a>` : ''}<button class="btn s" onclick="editarLink('${esc(a.id)}')">✏️ Link</button><button class="btn s" onclick="avisoApp('${esc(a.id)}')">📢 Aviso para todos</button></div></div></div>`;
+  }).join('') : '<div class="vazio">Nenhum app ainda. Abra o link de um app uma vez e ele aparece aqui sozinho.</div>'}</div>`;
+}
+function cardInd(){
+  const and = contaInd('teste') + contaInd('fechou'), fe = contaInd('fechou');
+  return `<div class="card pad row" style="justify-content:space-between;cursor:pointer" onclick="irIndicacoes()"><div><div class="nm">🎁 ${and} em andamento</div><div class="sb">${fe ? `${fe} fechou · dar ${fmt(VALOR_IND * fe)}` : 'Registrar código e ver andamento'}</div></div><button class="btn s">Abrir</button></div>`;
+}
+function cardUso(){
+  if (!USO) return `<div class="card pad"><div class="nm">☁️ Uso da nuvem</div><div class="sb">Calculando…</div></div>`;
+  const pct = USO.total / (1024 * 1024 * 1024) * 100, cor = pct >= 90 ? 'err' : pct >= 70 ? 'warn' : 'ok', txt = pct >= 90 ? 'Quase cheio' : pct >= 70 ? 'Atenção' : 'Tranquilo';
+  const mb = b => b < 1048576 ? Math.max(1, Math.round(b / 1024)) + ' KB' : (b / 1048576).toLocaleString('pt-BR', {maximumFractionDigits: b < 10485760 ? 1 : 0}) + ' MB';
+  return `<div class="card"><div class="pad"><div class="row" style="justify-content:space-between"><b>☁️ Uso da nuvem</b>${pillC(txt, cor)}</div>
+    <div class="sb" style="margin:8px 0 6px">Espaço usado: <b style="color:var(--tx)">~${mb(USO.total)} de 1.024 MB</b> (${pct < 1 ? 'menos de 1' : Math.round(pct)}%)</div>
+    <div class="barra" style="height:8px"><i style="width:${Math.max(1, Math.min(100, pct))}%;background:var(--${cor})"></i></div>
+    <p class="sb" style="line-height:1.45;margin:10px 0 0">Fica amarelo em 70% e vermelho em 90%. Aí você avisa o cliente ou contrata mais espaço.</p></div>
+    ${USO.por.length ? `<table class="tbl"><tr><th>Cliente</th><th>Registros</th><th>Espaço aprox.</th></tr>${USO.por.slice(0, 8).map(u => `<tr><td>${esc(u.nome)}</td><td>${u.n.toLocaleString('pt-BR')}</td><td>~${mb(u.b)}</td></tr>`).join('')}</table>` : ''}
+    <div class="pad sb" style="line-height:1.45;border-top:1px solid var(--bd)">As leituras do dia (50 mil grátis) só aparecem no site do Firebase › Uso. Se passar, o app só para até a madrugada; <b>nada é perdido</b>. <button class="mini" style="padding:0;color:var(--pri)" onclick="calcUso(true)">Atualizar</button></div></div>`;
 }
 function telaInicio(){
   const conta = k => CLIS.filter(c => situ(c).k === k).length;
-  const lista = CLIS.filter(c => (filtro === 'todos' || c.app === filtro || situ(c).k === filtro) && norm(c.nome + ' ' + c.usuario).includes(norm(busca)))
-    .sort((a, b) => (b.criadoEm || 0) - (a.criadoEm || 0));
-  const chips = [['todos', 'Todos'], ['teste', 'Em teste'], ['ativo', 'Oficiais'], ['vencido', 'Vencidos'], ['bloqueado', 'Bloqueados']].concat(APPS.map(a => [a.id, a.nome]))
-    .map(([k, n]) => `<button class="chip ${filtro === k ? 'on' : ''}" onclick="filtro='${esc(k)}';render()">${esc(n)}</button>`).join('');
-  return topo() + `<div class="wrap">
-    <div class="grid4">
+  const lista = filtrados();
+  const mets = `<div class="grid4">
       <div class="met m-ok"><div class="l">Oficiais</div><div class="v">${conta('ativo')}</div></div>
       <div class="met m-blue"><div class="l">Em teste</div><div class="v">${conta('teste')}</div></div>
-      <div class="met m-warn"><div class="l">Teste vencido</div><div class="v">${conta('vencido')}</div></div>
-      <div class="met m-err"><div class="l">Bloqueados</div><div class="v">${conta('bloqueado')}</div></div>
-    </div>
+      <div class="met m-warn"><div class="l">Atrasados</div><div class="v">${CLIS.filter(c => pagInfo(c).atraso > 0).length}</div></div>
+      <div class="met m-err"><div class="l">Pausados</div><div class="v">${conta('bloqueado')}</div></div></div>`;
+  if (!USO) setTimeout(() => calcUso(), 50);
+  if (LARGO()) {
+    return topo() + `<div class="wrap">${mets}<div class="g2"><div>
+      <div class="row" style="justify-content:space-between;gap:12px;margin-bottom:10px;align-items:flex-start"><div class="chips" style="margin:0">${chipsCli()}</div>${buscaHtml('width:260px;flex-shrink:0')}</div>
+      <div class="card">${lista.length ? `<table class="tbl"><tr><th>Cliente</th><th>App</th><th>Usuário</th><th>Situação</th><th>Mensalidade</th><th></th></tr>${lista.map(c => { const s = situ(c), p = pagInfo(c); return `<tr class="lnk" onclick="abrirCli('${c.id}')"><td><div class="row" style="gap:10px"><div class="av" style="width:34px;height:34px;font-size:13px">${esc(iniciais(c.nome))}</div><b>${esc(c.nome)}</b>${c.aviso ? ' 📢' : ''}</div></td><td>${esc(nomeApp(c.app))}</td><td>${esc(c.usuario)}</td><td>${pill(s)}${p.atraso > 0 ? ' ' + pillC('Atrasado', 'warn') : ''}</td><td>${c.valor ? fmt(c.valor) : '—'}</td><td class="sb">Abrir ›</td></tr>`; }).join('')}</table>` : '<div class="vazio">Nenhum cliente aqui.</div>'}</div>
+    </div><div>
+      <button class="btn p w" style="padding:12px" onclick="novoCliente()">+ Novo cliente</button>
+      <div class="secao">Indicações</div>${cardInd()}
+      <div class="secao">Nuvem</div>${cardUso()}
+      <div class="secao">Seus apps</div>${cardApps()}
+    </div></div></div>`;
+  }
+  return topo() + `<div class="wrap">${mets}
     <div class="row2"><button class="btn p" onclick="novoCliente()">+ Novo cliente</button><button class="btn" onclick="irIndicacoes()">🎁 Indicações${contaInd('teste') + contaInd('fechou') ? ` <span class="pill" style="background:var(--warn-bg);color:var(--warn)">${contaInd('teste') + contaInd('fechou')}</span>` : ''}</button></div>
-    <div class="secao">Seus apps</div>
-    <div class="card">${APPS.length ? APPS.map(a => {
-      const n = CLIS.filter(c => c.app === a.id).length;
-      return `<div class="appc"><div class="appic">📦</div><div class="info2" style="flex:1;min-width:0"><div class="nm">${esc(a.nome)}</div>
-        <div class="sb" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${n} ${n === 1 ? 'cliente' : 'clientes'} · ${esc(a.url || 'sem link')}</div>
-        ${a.aviso ? prevAviso(a.aviso, a.avisoTipo) : ''}
-        <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:8px">${a.url ? `<a class="btn s" style="text-decoration:none" href="${esc(a.url)}" target="_blank">🔗 Abrir</a>` : ''}<button class="btn s" onclick="editarLink('${esc(a.id)}')">✏️ Link</button><button class="btn s" onclick="avisoApp('${esc(a.id)}')">📢 Aviso para todos</button></div></div></div>`;
-    }).join('') : '<div class="vazio">Nenhum app ainda. Abra o link de um app uma vez e ele aparece aqui sozinho.</div>'}</div>
     <div class="secao">Clientes</div>
-    <div class="chips">${chips}</div>
-    <input placeholder="🔍 Buscar cliente" value="${esc(busca)}" oninput="busca=this.value;render();const i=document.querySelector('#app input');i.focus();i.setSelectionRange(i.value.length,i.value.length)" style="margin:2px 0 12px">
+    <div class="chips">${chipsCli()}</div>
+    ${buscaHtml('margin:2px 0 12px')}
     <div class="card">${lista.length ? lista.map(linhaCli).join('') : '<div class="vazio">Nenhum cliente aqui.</div>'}</div>
+    <div class="secao">Seus apps</div>${cardApps()}
+    <div class="secao">Nuvem</div>${cardUso()}
   </div>`;
 }
 function linhaCli(c){
-  const s = situ(c), pct = s.k === 'teste' ? Math.max(4, Math.min(100, (1 - (c.fimTeste - Date.now()) / ((c.fimTeste - (c.inicioTeste || c.criadoEm)) || 7 * DIA)) * 100)) : 0;
+  const s = situ(c), p = pagInfo(c), pct = s.k === 'teste' ? Math.max(4, Math.min(100, (1 - (c.fimTeste - Date.now()) / ((c.fimTeste - (c.inicioTeste || c.criadoEm)) || 7 * DIA)) * 100)) : 0;
   return `<div class="cli" onclick="abrirCli('${c.id}')"><div class="av">${esc(iniciais(c.nome))}</div>
-    <div style="flex:1;min-width:0"><div class="row" style="justify-content:space-between"><div class="nm">${esc(c.nome)}</div>${pill(s)}</div>
+    <div style="flex:1;min-width:0"><div class="row" style="justify-content:space-between"><div class="nm">${esc(c.nome)}</div><div>${p.atraso > 0 ? pillC('Atrasado', 'warn') + ' ' : ''}${pill(s)}</div></div>
     <div class="sb">${esc(nomeApp(c.app))} · ${esc(c.usuario)}${c.aviso ? ' · 📢' : ''}</div>
     ${s.k === 'teste' ? `<div class="barra"><i style="width:${pct}%"></i></div>` : ''}</div><span class="sb" style="font-size:18px">›</span></div>`;
 }
@@ -286,85 +360,212 @@ function voltar(){ aberto = null; telaAtual = 'inicio'; render(); window.scrollT
 function acao(ico, titulo, explica, botoes, extra = ''){
   return `<div class="acao"><div class="ico">${ico}</div><div class="tx"><div class="tt2">${titulo}</div><div class="ex">${explica}</div>${extra}<div class="bt">${botoes}</div></div></div>`;
 }
+
+/* ---------- pagamentos: contas ---------- */
+const MESES = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+const mesTxt = k => { const [y, m] = k.split('-').map(Number); return MESES[m - 1][0].toUpperCase() + MESES[m - 1].slice(1) + '/' + y; };
+const mesKey = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+function diaNoMes(y, m, dia){ const ult = new Date(y, m + 1, 0).getDate(); return new Date(y, m, Math.min(dia, ult), 23, 59, 59); }
+function pagInfo(c){
+  const r = {prox: null, atraso: 0, mesDevido: null};
+  const dia = parseInt(c.vencimento); if (!c.valor || !dia || (c.status !== 'ativo' && c.status !== 'bloqueado')) return r;
+  const pags = (c.pagamentos || []).map(p => p.mes).sort();
+  let y, m;
+  if (pags.length) { [y, m] = pags[pags.length - 1].split('-').map(Number); /* m (1 a 12) já é o índice do mês seguinte */ }
+  else { const base = new Date(c.ativadoEm || c.criadoEm || Date.now()); y = base.getFullYear(); m = base.getMonth(); if (diaNoMes(y, m, dia) < base) m++; }
+  const venc = diaNoMes(y, m, dia); r.prox = venc.getTime(); r.mesDevido = mesKey(venc);
+  r.atraso = Date.now() > r.prox ? Math.floor((Date.now() - r.prox) / DIA) + 1 : 0;
+  return r;
+}
+function pillPag(c){
+  const p = pagInfo(c); if (!p.prox) return '';
+  if (p.atraso > 0) return pillC(`Atrasado ${p.atraso} ${p.atraso === 1 ? 'dia' : 'dias'}`, 'warn');
+  const f = Math.ceil((p.prox - Date.now()) / DIA);
+  return f <= 5 ? pillC(`Vence em ${f} ${f === 1 ? 'dia' : 'dias'}`, 'blue') : pillC('Pagamento em dia', 'ok');
+}
+
 function telaCliente(c){
-  const s = situ(c), a = appDe(c.app);
-  const sitAcoes =
-    (c.status !== 'ativo' ? acao('✅', 'Ativar versão oficial', 'Use quando o cliente pagar. O app fica liberado <b>sem limite de dias</b> e o aviso de teste some do topo.', `<button class="btn g" onclick="ativar('${c.id}')">Ativar oficial</button>`)
-      : acao('✅', 'Versão oficial ativa', `Liberado desde ${dataBR(c.ativadoEm)}. Se precisar, dá pra voltar para teste.`, `<button class="btn" onclick="voltarTeste('${c.id}')">Voltar para teste (7 dias)</button>`)) +
-    acao('⏳', 'Dar mais dias de teste', `Soma dias ao teste. O cliente vê no topo do app quantos dias faltam.${c.status === 'teste' ? ` Hoje o teste vai até <b>${dataBR(c.fimTeste)}</b>.` : ''}`, [3, 7, 15, 30].map(d => `<button class="btn" onclick="maisDias('${c.id}',${d})">+${d} dias</button>`).join('')) +
-    (c.status !== 'bloqueado' ? acao('⛔', 'Bloquear acesso', 'O cliente é <b>deslogado na hora</b> e não consegue entrar. Os dados dele continuam guardados.', `<button class="btn d" onclick="bloquear('${c.id}')">Bloquear</button>`)
-      : acao('▶️', 'Desbloquear', 'Devolve o acesso. Escolha se ele volta como oficial ou em teste.', `<button class="btn g" onclick="ativar('${c.id}')">Liberar oficial</button><button class="btn" onclick="voltarTeste('${c.id}')">Liberar 7 dias de teste</button>`));
+  const s = situ(c), a = appDe(c.app), p = pagInfo(c), pags = (c.pagamentos || []).slice().sort((x, y) => y.mes.localeCompare(x.mes));
+  const tr = TROCAS[c.id] || 0, tp = c.senhaTrocadaEm || 0;
+  const senhaTxt = tr > tp ? `Trocada pelo cliente em ${dataHora(tr)}` : tp ? `Trocada por você em ${dataBR(tp)}` : 'Não fica guardada 🔒';
+  const ult = ATIV.filter(x => x.tipo === 'uso')[0];
+  const situacao = (c.status === 'ativo' ? acao('✅', 'Versão oficial ativa', `Liberado desde ${dataBR(c.ativadoEm)}. Se precisar, dá pra voltar para teste.`, `<button class="btn" onclick="voltarTeste('${c.id}')">Voltar para teste (7 dias)</button>`)
+      : acao('✅', 'Ativar versão oficial', 'Use quando o cliente pagar. O app fica liberado <b>sem limite de dias</b> e o aviso de teste some do topo.', `<button class="btn g" onclick="ativar('${c.id}')">Ativar oficial</button>`)) +
+    (c.status !== 'ativo' ? acao('⏳', 'Dias de teste', `${c.status === 'teste' ? `Hoje o teste vai até <b>${dataBR(c.fimTeste)}</b>. ` : ''}Some dias ou escolha a data exata. O cliente vê no topo do app quantos dias faltam.`, [3, 7, 15, 30].map(d => `<button class="btn" onclick="maisDias('${c.id}',${d})">+${d}</button>`).join('') + `<button class="btn" onclick="escolherData('${c.id}')">📅 Escolher data</button>`) : '');
+  const pausa = c.status === 'bloqueado'
+    ? acao('⏸️', 'App pausado', `Desde ${dataBR(c.pausadoEm)}. O cliente só vê os dados e o valor pendente. Volta sozinho quando você marcar <b>Recebi o pagamento</b>.`, `<button class="btn" onclick="liberar('${c.id}')">Liberar sem registrar pagamento</button>`)
+    : acao('⏸️', 'Pausar por falta de pagamento', 'O cliente continua vendo os dados, mas <b>não consegue mudar nada</b>. Aparece um aviso pequeno com o valor pendente.', `<button class="btn d" onclick="pausar('${c.id}')">Pausar</button>`);
+  const pagamentos = `<div class="pad"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px"><div><div class="sb">Mensalidade</div><div class="nm" style="font-size:19px">${c.valor ? fmt(c.valor) : '—'}</div></div><div><div class="sb">Vence todo dia</div><div class="nm" style="font-size:19px">${esc(c.vencimento || '—')}</div></div><div><div class="sb">Próximo vencimento</div><div class="nm" style="font-size:19px">${p.prox ? dataBR(p.prox) : '—'}</div></div><button class="btn s" onclick="editarCobranca('${c.id}')">Editar</button></div>
+      ${!c.valor || !c.vencimento ? '<p class="sb" style="margin:8px 0 0">Coloque o valor e o dia em <b>Editar</b> para o painel controlar os pagamentos.</p>' : ''}</div>
+    <div class="pad" style="border-top:1px solid var(--bd)"><button class="btn g" onclick="recebi('${c.id}')">✅ Recebi o pagamento</button> <span class="sb" style="margin-left:6px">marca o mês como pago</span></div>
+    ${pags.length || p.mesDevido ? `<table class="tbl" style="border-top:1px solid var(--bd)"><tr><th>Mês</th><th>Valor</th><th>Pago em</th><th></th></tr>
+      ${p.mesDevido && !pags.some(x => x.mes === p.mesDevido) ? `<tr><td>${mesTxt(p.mesDevido)}</td><td>${fmt(c.valor)}</td><td>—</td><td>${p.atraso > 0 ? pillC('Atrasado', 'warn') : pillC('Vence ' + dataBR(p.prox).slice(0, 5), 'blue')}</td></tr>` : ''}
+      ${pags.slice(0, 12).map(x => `<tr><td>${mesTxt(x.mes)}</td><td>${fmt(x.valor)}</td><td>${dataBR(x.em)}</td><td>${pillC('Pago', 'ok')} <button class="mini" onclick="apagarPag('${c.id}','${x.mes}')" aria-label="Apagar">×</button></td></tr>`).join('')}</table>` : ''}
+    <div class="pad" style="border-top:1px solid var(--bd)"><div class="nm">📝 Anotações (só você vê)</div><div class="sb" style="line-height:1.45">${PRIV[c.id] && PRIV[c.id].notas ? esc(PRIV[c.id].notas) : 'Nenhuma. Use Editar para anotar.'}</div></div>`;
+  const avPag = acao('🔔', 'Lembrete de vencimento', 'Faixa discreta no app avisando o dia e o valor da mensalidade.', `<button class="btn" onclick="lembrete('${c.id}')">Mandar lembrete</button>`) + pausa;
   const com =
-    acao('📢', 'Aviso no app', 'Aparece numa faixa discreta no topo do app, <b>só para este cliente</b>. Ele pode fechar. Ex.: atualização nova, lembrete de pagamento.',
+    acao('📢', 'Aviso no app', 'Faixa discreta no topo do app, <b>só para este cliente</b>. Escolha o tipo: informação ou atualização (com dia, hora e o que muda).',
       `<button class="btn" onclick="aviso('${c.id}')">${c.aviso ? 'Mudar aviso' : 'Escrever aviso'}</button>${c.aviso ? `<button class="btn d" onclick="tirarAviso('${c.id}')">Tirar aviso</button>` : ''}`,
-      c.aviso ? prevAviso(c.aviso, c.avisoTipo) : '') +
-    acao('💬', 'Mensagem no WhatsApp', c.whats ? `Abre o WhatsApp direto na conversa com o cliente (${esc(c.whats)}), com uma mensagem pronta.` : 'Cadastre o WhatsApp do cliente em <b>Editar dados</b> para mandar mensagens direto daqui.',
-      c.whats ? `<button class="btn" onclick="mandarAcesso('${c.id}')">📲 Mandar acesso</button><button class="btn" onclick="msgPronta('${c.id}')">💬 Mensagens prontas</button>` : `<button class="btn" onclick="editarDados('${c.id}')">Editar dados</button>`);
-  const cob = acao('💰', 'Cobrança (só você vê)', 'Anote o valor combinado, o dia do pagamento e o que mais precisar. O cliente não vê nada disso.',
-    `<button class="btn" onclick="editarCobranca('${c.id}')">Editar</button>`,
-    `<div class="info" style="border-radius:10px;overflow:hidden;margin-top:8px"><div><div class="l">Mensalidade</div><div class="v">${c.valor ? fmt(c.valor) : '—'}</div></div><div><div class="l">Vence todo dia</div><div class="v">${c.vencimento || '—'}</div></div></div>${c.notas ? `<div class="avprev" style="background:var(--bg);color:var(--tx)">📝 ${esc(c.notas)}</div>` : ''}`);
+      c.aviso ? prevAviso(c.aviso, c.avisoTipo, c) : '') +
+    acao('💬', 'WhatsApp', 'Abre o WhatsApp com a mensagem pronta. <b>Você escolhe o contato</b> (o número não fica salvo).',
+      `<button class="btn" onclick="mandarAcesso('${c.id}')">📲 Mandar acesso</button><button class="btn" onclick="msgPronta('${c.id}')">💬 Mensagens prontas</button>`);
   const acesso =
-    acao('🔑', 'Trocar senha', 'Use quando o cliente esquecer a senha. Cria uma senha nova (fica guardada aqui no cadastro). A antiga para de funcionar e o app do cliente pede para entrar de novo. Os dados não mudam.', `<button class="btn" onclick="novaSenha('${c.id}')">Trocar senha</button>`) +
-    acao('✏️', 'Editar dados', 'Nome do cliente e WhatsApp.', `<button class="btn" onclick="editarDados('${c.id}')">Editar</button>`) +
-    acao('🧹', 'Apagar dados de exemplo', 'Apaga <b>todos os produtos, vendas e orçamentos</b> do app deste cliente, para ele começar do zero. O nome da loja continua. Pede confirmação duas vezes.', `<button class="btn d" onclick="apagarDados('${c.id}')">Apagar dados</button>`) +
-    acao('🗑️', 'Remover cliente', 'Apaga o cliente do painel e o login para de funcionar. Para só pausar, use <b>Bloquear</b>.', `<button class="btn d" onclick="remover('${c.id}')">Remover</button>`);
+    acao('🔑', 'Trocar senha', 'Use quando o cliente esquecer. A senha nova aparece <b>só uma vez</b>, para você copiar e mandar. Depois não fica guardada.', `<button class="btn" onclick="novaSenha('${c.id}')">Trocar senha</button>`) +
+    acao('✏️', 'Editar nome', 'Nome do cliente ou da loja.', `<button class="btn" onclick="editarNome('${c.id}')">Editar</button>`) +
+    acao('🧹', 'Apagar dados de exemplo', 'Apaga <b>todos os produtos, vendas e orçamentos</b> para ele começar do zero. O nome da loja continua. Pede confirmação duas vezes.', `<button class="btn d" onclick="apagarDados('${c.id}')">Apagar dados</button>`) +
+    acao('🗑️', 'Encerrar cliente', 'Para quem não pagou ou não quer mais: <b>apaga todos os dados da nuvem</b> e remove do painel. O login para de funcionar. Pede confirmação duas vezes.', `<button class="btn d" onclick="encerrar('${c.id}')">Encerrar cliente…</button>`);
+  const ativ = `<div class="card">${ATIV.length ? `<table class="tbl"><tr><th>Quando</th><th>O que aconteceu</th></tr>${ATIV.slice(0, 15).map(x => `<tr><td class="sb" style="white-space:nowrap">${dataCurta(x.em)}</td><td>${esc(x.txt || (x.tipo === 'uso' ? `Cliente usou o app (${x.aparelho || 'aparelho'})` : x.tipo === 'senha' ? 'Cliente trocou a senha' : ''))}</td></tr>`).join('')}</table>` : '<div class="vazio">Nada nos últimos 30 dias.</div>'}
+    <div class="pad sb" style="border-top:1px solid var(--bd)">Mostra os últimos 30 dias. Ajuda a perceber se alguém mexeu sem você saber.</div></div>`;
+  const cab1 = `<div class="card"><div class="pad row" style="gap:12px"><div class="av" style="width:52px;height:52px;font-size:18px">${esc(iniciais(c.nome))}</div>
+      <div style="flex:1;min-width:0"><div class="nm" style="font-size:18px">${esc(c.nome)}</div><div class="sb">${esc(a.nome)}</div></div><div style="text-align:right">${pill(s)} ${pillPag(c)}</div></div>
+      <div class="info ${LARGO() ? 'info5' : ''}"><div><div class="l">Usuário</div><div class="v">${esc(c.usuario)}</div></div>
+      <div><div class="l">${c.status === 'ativo' || c.status === 'bloqueado' ? 'Oficial desde' : 'Teste até'}</div><div class="v">${dataBR(c.status === 'ativo' || c.status === 'bloqueado' ? c.ativadoEm : c.fimTeste)}</div></div>
+      <div><div class="l">Senha</div><div class="v" title="${esc(senhaTxt)}">${esc(senhaTxt)}</div></div>
+      <div><div class="l">Último uso do app</div><div class="v">${ult ? dataCurta(ult.em) : '—'}</div></div>
+      <div ${LARGO() ? '' : 'style="grid-column:1 / -1"'}><div class="l">Código de indicação</div><div class="v" style="letter-spacing:.06em">${esc(c.codigo || 'gerando…')} <span class="sb" style="letter-spacing:0;font-weight:400">· ${(c.indicacoes || []).length} indic.</span></div></div></div>
+      ${a.url ? `<div class="pad"><a class="btn w" style="display:block;text-align:center;text-decoration:none" href="${esc(a.url)}" target="_blank">🔗 Abrir o app (${esc(a.url.replace(/^https?:\/\//, ''))})</a></div>` : ''}</div>`;
+  const colA = `<div class="secao">Situação</div><div class="card">${situacao || acao('✅', 'Versão oficial', '', '')}</div>
+    <div class="secao">Pagamentos</div><div class="card">${pagamentos}</div><div class="card">${avPag}</div>`;
+  const colB = `<div class="secao">Falar com o cliente</div><div class="card">${com}</div>
+    <div class="secao">Acesso</div><div class="card">${acesso}</div>
+    <div class="secao">Atividades</div>${ativ}`;
   return topo() + `<div class="wrap">
     <button class="btn s" onclick="voltar()" style="margin-bottom:12px">← Voltar</button>
-    <div class="card"><div class="pad row" style="gap:12px"><div class="av" style="width:52px;height:52px;font-size:18px">${esc(iniciais(c.nome))}</div>
-      <div style="flex:1;min-width:0"><div class="nm" style="font-size:18px">${esc(c.nome)}</div><div class="sb">${esc(a.nome)}</div></div>${pill(s)}</div>
-      <div class="info"><div><div class="l">Usuário</div><div class="v">${esc(c.usuario)}</div></div><div><div class="l">WhatsApp</div><div class="v">${esc(c.whats || '—')}</div></div>
-      <div><div class="l">Cliente desde</div><div class="v">${dataBR(c.criadoEm)}</div></div><div><div class="l">${c.status === 'ativo' ? 'Oficial desde' : 'Teste até'}</div><div class="v">${dataBR(c.status === 'ativo' ? c.ativadoEm : c.fimTeste)}</div></div>
-      <div style="grid-column:1 / -1"><div class="l">Senha</div>${TROCAS[c.id] && TROCAS[c.id] > (SENHAS_EM[c.id] || 0) ? `<div class="v">Trocada pelo cliente em ${dataHora(TROCAS[c.id])}</div><div class="sb" style="margin-top:2px;line-height:1.4">A senha antiga não vale mais. Se ele esquecer, use <b>Trocar senha</b> aqui embaixo.</div>` : SENHAS[c.id] ? `<div class="row" style="justify-content:space-between"><div class="v" id="senhaTxt" data-s="${esc(SENHAS[c.id])}" style="letter-spacing:.08em">••••••••</div><div class="row"><button class="olho" style="position:static;transform:none;border:none;background:none;color:var(--tx2)" aria-label="Mostrar senha" onclick="verSenhaCli(this)">${OLHO_AB}</button><button class="btn s" onclick="copiarSenha('${c.id}')">Copiar</button></div></div>` : `<div class="sb" style="margin-top:2px">Não registrada. Use <b>Trocar senha</b> uma vez para ela ficar guardada aqui.</div>`}</div>
-      <div style="grid-column:1 / -1"><div class="l">Código de indicação</div><div class="row" style="justify-content:space-between"><div class="v" style="letter-spacing:.08em">${esc(c.codigo || 'gerando…')}</div><div class="sb">${(c.indicacoes || []).length} ${(c.indicacoes || []).length === 1 ? 'indicação' : 'indicações'} · ${((k) => k + (k === 1 ? ' fechou' : ' fecharam'))((c.indicacoes || []).filter(i => i.status === 'fechou' || i.status === 'desconto').length)}</div></div></div></div>
-      ${a.url ? `<div class="pad"><a class="btn w" style="display:block;text-align:center;text-decoration:none" href="${esc(a.url)}" target="_blank">🔗 Abrir o app (${esc(a.url.replace(/^https?:\/\//, ''))})</a></div>` : ''}
-    </div>
-    <div class="secao">Situação</div><div class="card">${sitAcoes}</div>
-    <div class="secao">Falar com o cliente</div><div class="card">${com}</div>
-    <div class="secao">Pagamento</div><div class="card">${cob}</div>
-    <div class="secao">Acesso</div><div class="card">${acesso}</div>
+    ${cab1}${LARGO() ? `<div class="g2b"><div>${colA}</div><div>${colB}</div></div>` : colA + colB}
   </div>`;
 }
-function verSenhaCli(b){ const t = $('senhaTxt'); const ver = t.textContent.startsWith('•'); t.textContent = ver ? t.dataset.s : '••••••••'; b.innerHTML = ver ? OLHO_FE : OLHO_AB; }
-function copiarSenha(id){ const s = SENHAS[id]; if (!s) return; (navigator.clipboard ? navigator.clipboard.writeText(s) : Promise.reject()).then(() => toast('Senha copiada')).catch(() => toast('Senha: ' + s)); }
+const dataCurta = t => { const d = new Date(t); return mesmoDiaP(t, Date.now()) ? 'Hoje, ' + d.toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'}) : d.toLocaleDateString('pt-BR', {day: '2-digit', month: '2-digit'}) + ' ' + d.toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'}); };
+const mesmoDiaP = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
 function mudarTema(){ const t = document.documentElement.dataset.theme === 'dark' ? 'claro' : 'escuro'; try { localStorage.setItem('gs_tema_painel', t); } catch(e) {} document.documentElement.dataset.theme = t === 'escuro' ? 'dark' : 'light'; corBarra(); }
-function sair(){ unsubs.forEach(u => u()); unsubs = []; aberto = null; FB.signOut(FB.auth); }
+function sair(){ unsubs.forEach(u => u()); unsubs = []; aberto = null; if (unsubAtiv) { unsubAtiv(); unsubAtiv = null; ativCid = null; } FB.signOut(FB.auth); }
+
+/* ---------- atividades (últimos 30 dias) ---------- */
+const emMs = e => e && e.toMillis ? e.toMillis() : (typeof e === 'number' ? e : 0);
+function ligarAtividades(){
+  if (aberto === ativCid) return;
+  if (unsubAtiv) { unsubAtiv(); unsubAtiv = null; }
+  ativCid = aberto; ATIV = [];
+  if (!aberto) return;
+  const cid = aberto;
+  unsubAtiv = FB.onSnapshot(FB.query(FB.collection(FB.db, 'atividades'), FB.where('cliente', '==', cid)), s => {
+    const lim = Date.now() - 30 * DIA, velhos = [];
+    ATIV = s.docs.map(d => { const x = {id: d.id, ...d.data()}; x.em = emMs(x.em); if (x.em && x.em < lim) velhos.push(d.id); return x; }).filter(x => !x.em || x.em >= lim).sort((a, b) => b.em - a.em);
+    velhos.slice(0, 400).forEach(id => FB.deleteDoc(FB.doc(FB.db, 'atividades', id)).catch(() => {}));
+    if (aberto === cid && !$('modal').innerHTML) render();
+  }, e => console.error(e));
+}
+function log(cid, txt){ FB.setDoc(FB.doc(FB.db, 'atividades', rid()), {cliente: cid, tipo: 'painel', txt: 'Você: ' + txt, em: Date.now()}).catch(e => console.error(e)); }
+
+/* ---------- uso da nuvem (aproximado) ---------- */
+let calcUsoRodando = false;
+async function calcUso(forcar){
+  if (calcUsoRodando || (USO && !forcar)) return; calcUsoRodando = true;
+  try {
+    const por = [];
+    for (const c of CLIS) {
+      let n = 0;
+      for (const col of (COLECOES[c.app] || COLECOES.estoque)) { try { const r = await FB.getCountFromServer(FB.collection(FB.db, 'dados', c.id, col)); n += r.data().count; } catch(e) { console.error(e); } }
+      por.push({nome: c.nome, n, b: n * 900});
+    }
+    por.sort((a, b) => b.b - a.b);
+    USO = {total: por.reduce((s, u) => s + u.b, 0) + CLIS.length * 4000, por};
+  } finally { calcUsoRodando = false; }
+  if (!aberto && telaAtual === 'inicio' && !$('modal').innerHTML) render();
+}
 
 /* ---------- ações de situação ---------- */
 const upd = (id, d, ok) => FB.updateDoc(cliRef(id), d).then(() => toast(ok)).catch(erro);
-function ativar(id){ confirmar('Ativar versão oficial?', `<b>${esc(cli(id).nome)}</b> vai usar o app sem limite de dias.`, 'Ativar', () => upd(id, {status: 'ativo', ativadoEm: Date.now()}, 'Versão oficial ativada ✓'), false); }
-function voltarTeste(id){ confirmar('Colocar em teste?', `<b>${esc(cli(id).nome)}</b> vai ter 7 dias de teste a partir de hoje.`, 'Confirmar', () => upd(id, {status: 'teste', inicioTeste: Date.now(), fimTeste: Date.now() + 7 * DIA}, 'Em teste por 7 dias'), false); }
+function ativar(id){ confirmar('Ativar versão oficial?', `<b>${esc(cli(id).nome)}</b> vai usar o app sem limite de dias.`, 'Ativar', () => { log(id, 'ativou a versão oficial'); upd(id, {status: 'ativo', ativadoEm: Date.now()}, 'Versão oficial ativada ✓'); }, false); }
+function voltarTeste(id){ confirmar('Colocar em teste?', `<b>${esc(cli(id).nome)}</b> vai ter 7 dias de teste a partir de hoje.`, 'Confirmar', () => { log(id, 'colocou em teste (7 dias)'); upd(id, {status: 'teste', inicioTeste: Date.now(), fimTeste: Date.now() + 7 * DIA}, 'Em teste por 7 dias'); }, false); }
+function novoFim(c, fim){ return {status: 'teste', fimTeste: fim, inicioTeste: c.status === 'teste' ? (c.inicioTeste || c.criadoEm) : Date.now()}; }
 function maisDias(id, d){
   const c = cli(id), base = Math.max(Date.now(), c.status === 'teste' ? c.fimTeste : 0), fim = base + d * DIA;
-  confirmar(`Dar +${d} dias de teste?`, `<b>${esc(c.nome)}</b> vai ficar em teste até <b>${dataBR(fim)}</b>.`, `Dar +${d} dias`, () => upd(id, {status: 'teste', fimTeste: fim, inicioTeste: c.status === 'teste' ? (c.inicioTeste || c.criadoEm) : Date.now()}, `+${d} dias ✓`), false);
+  confirmar(`Dar +${d} dias de teste?`, `<b>${esc(c.nome)}</b> vai ficar em teste até <b>${dataBR(fim)}</b>.`, `Dar +${d} dias`, () => { log(id, `deu +${d} dias de teste (até ${dataBR(fim)})`); upd(id, novoFim(c, fim), `+${d} dias ✓`); }, false);
 }
-function bloquear(id){ confirmar('Bloquear cliente?', `<b>${esc(cli(id).nome)}</b> vai ser deslogado e não vai conseguir usar o app. Os dados continuam guardados.`, 'Bloquear', () => upd(id, {status: 'bloqueado'}, 'Cliente bloqueado')); }
+const isoDia = t => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+function escolherData(id){
+  const c = cli(id), atual = c.status === 'teste' && c.fimTeste > Date.now() ? c.fimTeste : Date.now();
+  abrir(cab('Dias de teste · ' + esc(c.nome)) + `<p class="sb" style="margin:4px 0 6px">${c.status === 'teste' ? `Hoje o teste vai até <b style="color:var(--tx)">${dataBR(c.fimTeste)}</b>.` : 'Escolha até quando ele pode testar.'}</p>
+    <label>Teste vai até</label><input id="dtF" type="date" min="${isoDia(Date.now())}" value="${isoDia(atual + 7 * DIA)}">
+    <p class="sb" style="margin:8px 0 0">ou some dias:</p>
+    <div class="row2" style="margin-top:4px"><div><label style="margin-top:0">Quantos dias a mais</label><input id="dtD" inputmode="numeric" placeholder="ex.: 10"></div><div></div></div>
+    <div id="dtPrev"></div><button class="btn p w" style="margin-top:12px" id="dtOk">Salvar</button>`);
+  const fimDe = () => { const v = $('dtF').value; if (!v) return 0; const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d, 23, 59).getTime(); };
+  const prev = () => { const f = fimDe(); $('dtPrev').innerHTML = f > Date.now() ? `<div class="ok-box" style="margin-top:12px">✅ Vai ficar em teste até <b>${dataBR(f)}</b> (${Math.ceil((f - Date.now()) / DIA)} dias a partir de hoje).</div>` : '<div class="msg" style="margin-top:12px">Escolha uma data a partir de hoje.</div>'; };
+  $('dtF').oninput = prev;
+  $('dtD').oninput = () => { const n = parseInt($('dtD').value); if (n > 0) { $('dtF').value = isoDia(atual + n * DIA); prev(); } };
+  prev();
+  $('dtOk').onclick = () => { const f = fimDe(); if (!(f > Date.now())) return toast('Escolha uma data a partir de hoje'); fechar(); log(id, `mudou o teste para até ${dataBR(f)}`); upd(id, novoFim(c, f), 'Teste até ' + dataBR(f) + ' ✓'); };
+}
+
+/* ---------- pagamentos ---------- */
+function recebi(id){
+  const c = cli(id), p = pagInfo(c), hoje = new Date();
+  const mesPadrao = p.mesDevido || mesKey(hoje);
+  abrir(cab('Recebi o pagamento · ' + esc(c.nome)) + `<p class="sb" style="line-height:1.45;margin-top:0">Marque depois de conferir o comprovante no WhatsApp. ${c.status === 'bloqueado' ? '<b>O app dele volta a funcionar na hora.</b>' : ''}</p>
+    <div class="row2"><div><label>Mês pago</label><input id="rM" type="month" value="${mesPadrao}"></div><div><label>Valor (R$)</label><input id="rV" inputmode="decimal" value="${c.valor ? String(c.valor).replace('.', ',') : ''}"></div></div>
+    <button class="btn g w" style="margin-top:14px" id="rOk">✅ Confirmar pagamento</button>`);
+  $('rOk').onclick = () => {
+    const mes = $('rM').value; let v = $('rV').value.replace(/[^\d,.]/g, ''); if (v.includes(',')) v = v.replace(/\./g, '').replace(',', '.'); v = parseFloat(v) || 0;
+    if (!/^\d{4}-\d{2}$/.test(mes)) return toast('Escolha o mês');
+    const lista = (c.pagamentos || []).filter(x => x.mes !== mes).concat([{mes, valor: v, em: Date.now()}]).sort((a, b) => a.mes.localeCompare(b.mes));
+    const d = {pagamentos: lista}; if (c.status === 'bloqueado') { d.status = 'ativo'; d.pausadoEm = 0; }
+    if (c.avisoTipo === 'cobranca') { d.aviso = ''; d.avisoTipo = ''; }
+    fechar(); log(id, `marcou ${mesTxt(mes)} como pago (${fmt(v)})${c.status === 'bloqueado' ? ' e o app voltou' : ''}`);
+    upd(id, d, mesTxt(mes) + ' pago ✓');
+  };
+}
+function apagarPag(id, mes){
+  const c = cli(id);
+  confirmar('Apagar pagamento?', `O pagamento de <b>${mesTxt(mes)}</b> sai do histórico de <b>${esc(c.nome)}</b>.`, 'Apagar', () => { log(id, `apagou o pagamento de ${mesTxt(mes)}`); upd(id, {pagamentos: (c.pagamentos || []).filter(x => x.mes !== mes)}, 'Pagamento apagado'); });
+}
+function lembrete(id){
+  const c = cli(id), p = pagInfo(c);
+  const txt = p.prox ? (p.atraso > 0 ? `Sua mensalidade de ${fmt(c.valor)} venceu dia ${dataBR(p.prox).slice(0, 5)}. Para continuar usando, faça o pagamento e mande o comprovante no WhatsApp.` : `Sua mensalidade de ${fmt(c.valor)} vence dia ${dataBR(p.prox).slice(0, 5)}.`) : `Sua mensalidade vence dia ${c.vencimento || '__'}.`;
+  telaAviso('Lembrete para ' + esc(c.nome), {aviso: txt, avisoTipo: 'cobranca'}, ['cobranca'], d => FB.updateDoc(cliRef(id), d).then(() => { fechar(); log(id, 'mandou lembrete de vencimento'); toast('Lembrete enviado ✓'); }).catch(erro));
+}
+function pausar(id){
+  const c = cli(id);
+  confirmar('Pausar o app?', `<b>${esc(c.nome)}</b> vai continuar vendo os dados, mas <b>não vai conseguir mudar nada</b>. Aparece um aviso com o valor pendente${c.valor ? ` (${fmt(c.valor)})` : ''}. Volta quando você marcar <b>Recebi o pagamento</b>.`, 'Pausar', () => { log(id, 'pausou o app por falta de pagamento'); upd(id, {status: 'bloqueado', pausadoEm: Date.now(), ativadoEm: c.ativadoEm || Date.now()}, 'App pausado'); });
+}
+function liberar(id){ confirmar('Liberar sem pagamento?', `O app de <b>${esc(cli(id).nome)}</b> volta a funcionar, mas nenhum mês é marcado como pago.`, 'Liberar', () => { log(id, 'liberou o app sem registrar pagamento'); upd(id, {status: 'ativo', pausadoEm: 0}, 'App liberado'); }, false); }
 
 /* ---------- avisos ---------- */
-function telaAviso(titulo, atual, tipoAtual, sugestoes, salvar){
-  abrir(cab(titulo) + `<p class="sb" style="line-height:1.45;margin-top:0">Fica numa faixa discreta no topo do app. O cliente pode fechar.</p>
-    <label>Tipo</label><div class="seg" style="margin:0" id="avTipos">${Object.entries(TIPOS).map(([k, [ic, n]]) => `<button data-t="${k}" class="${(tipoAtual || 'info') === k ? 'on' : ''}">${ic} ${n}</button>`).join('')}</div>
-    <label>Mensagem</label><textarea id="avT" maxlength="160" placeholder="Escreva o aviso">${esc(atual || '')}</textarea>
-    <div class="sugs2">${sugestoes.map(s => `<button data-s="${esc(s)}">${esc(s)}</button>`).join('')}</div>
+const NOMES_TIPO = {info: '📢 Informação', atualizacao: '✨ Atualização', cobranca: '💰 Cobrança'};
+const dataHoraTxt = t => new Date(t).toLocaleDateString('pt-BR', {day: '2-digit', month: '2-digit'}) + ' às ' + new Date(t).toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'});
+function textoAtualizacao(q){ return `O app vai ser atualizado em ${dataHoraTxt(q)}.`; }
+function telaAviso(titulo, atual, tipos, salvar){
+  let tipo = tipos.includes(atual.avisoTipo) ? atual.avisoTipo : tipos[0];
+  const q0 = atual.avisoQuando || (Date.now() + DIA), d0 = new Date(q0);
+  abrir(cab(titulo) + `<p class="sb" style="line-height:1.45;margin-top:0">Aparece numa faixa discreta no topo do app. O cliente pode fechar.</p>
+    ${tipos.length > 1 ? `<label>Tipo</label><div class="seg" style="margin:0" id="avTipos">${tipos.map(k => `<button data-t="${k}" class="${tipo === k ? 'on' : ''}">${NOMES_TIPO[k]}</button>`).join('')}</div>` : ''}
+    <div id="avTxtBox"><label>Mensagem</label><textarea id="avT" maxlength="200" placeholder="Escreva o aviso">${esc(atual.avisoTipo === 'atualizacao' ? '' : (atual.aviso || ''))}</textarea></div>
+    <div id="avAtuBox" style="display:none"><div class="row2"><div><label>Dia</label><input id="avD" type="date" value="${isoDia(q0)}"></div><div><label>Hora</label><input id="avH" type="time" value="${String(d0.getHours()).padStart(2, '0')}:${String(d0.getMinutes()).padStart(2, '0')}"></div></div>
+      <label>O que vai mudar (uma coisa por linha)</label><textarea id="avM" placeholder="Ex.: Novo botão Indique e ganhe">${esc((atual.avisoMuda || []).join('\n'))}</textarea>
+      <p class="sb" style="margin:6px 0 0">O aviso some sozinho 12 horas depois do horário.</p></div>
     <div id="avPrev"></div>
-    <button class="btn p w" style="margin-top:14px" id="avOk">Salvar aviso</button>`);
-  let tipo = tipoAtual || 'info';
-  const prev = () => { const t = $('avT').value.trim(); $('avPrev').innerHTML = t ? '<label>Como o cliente vai ver</label>' + prevAviso(t, tipo) : ''; };
+    <button class="btn p w" style="margin-top:14px" id="avOk">Publicar aviso</button>`);
+  const quando = () => { const v = $('avD').value, h = $('avH').value || '00:00'; if (!v) return 0; const [y, m, d] = v.split('-').map(Number), [hh, mm] = h.split(':').map(Number); return new Date(y, m - 1, d, hh, mm).getTime(); };
+  const dados = () => tipo === 'atualizacao'
+    ? {aviso: textoAtualizacao(quando() || Date.now()), avisoTipo: 'atualizacao', avisoQuando: quando(), avisoMuda: $('avM').value.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 10)}
+    : {aviso: $('avT').value.trim(), avisoTipo: tipo, avisoQuando: 0, avisoMuda: []};
+  const prev = () => {
+    $('avTxtBox').style.display = tipo === 'atualizacao' ? 'none' : ''; $('avAtuBox').style.display = tipo === 'atualizacao' ? '' : 'none';
+    const d = dados(); $('avPrev').innerHTML = d.aviso ? '<label>Como o cliente vai ver</label>' + prevAviso(d.aviso, d.avisoTipo, d) : '';
+  };
   document.querySelectorAll('#avTipos button').forEach(b => b.onclick = () => { tipo = b.dataset.t; document.querySelectorAll('#avTipos button').forEach(x => x.classList.toggle('on', x === b)); prev(); });
-  document.querySelectorAll('.sugs2 button').forEach(b => b.onclick = () => { $('avT').value = b.dataset.s; if (/atualiza/i.test(b.dataset.s)) $('avTipos').querySelector('[data-t=atualizacao]').click(); else if (/vence|pagamento|mensalidade/i.test(b.dataset.s)) $('avTipos').querySelector('[data-t=cobranca]').click(); prev(); });
-  $('avT').oninput = prev; prev();
-  $('avOk').onclick = () => { const t = $('avT').value.trim(); if (!t) return toast('Escreva o aviso'); salvar(t, tipo); };
+  ['avT', 'avD', 'avH', 'avM'].forEach(k => $(k).oninput = prev); prev();
+  $('avOk').onclick = () => { const d = dados(); if (d.avisoTipo === 'atualizacao' && !d.avisoQuando) return toast('Escolha o dia'); if (!d.aviso) return toast('Escreva o aviso'); salvar(d); };
 }
 function aviso(id){
-  const c = cli(id), dias = situ(c).f;
-  const sug = ['Nova atualização disponível! Toque em Atualizar.', c.vencimento ? `Sua mensalidade vence dia ${c.vencimento}.` : 'Sua mensalidade vence em breve.', dias ? `Seu teste termina em ${dias} ${dias === 1 ? 'dia' : 'dias'}. Fale comigo para continuar!` : 'Obrigado por usar o app! 😊'];
-  telaAviso('Aviso para ' + esc(c.nome), c.aviso, c.avisoTipo, sug, (t, tipo) => FB.updateDoc(cliRef(id), {aviso: t, avisoTipo: tipo}).then(() => { fechar(); toast('Aviso enviado ✓'); }).catch(erro));
+  const c = cli(id);
+  telaAviso('Aviso para ' + esc(c.nome), c, ['info', 'atualizacao'], d => FB.updateDoc(cliRef(id), d).then(() => { fechar(); log(id, 'mandou um aviso no app'); toast('Aviso enviado ✓'); }).catch(erro));
 }
-function tirarAviso(id){ upd(id, {aviso: '', avisoTipo: ''}, 'Aviso retirado'); }
+function tirarAviso(id){ upd(id, {aviso: '', avisoTipo: '', avisoQuando: 0, avisoMuda: []}, 'Aviso retirado'); }
 function avisoApp(appId){
   const a = appDe(appId);
-  telaAviso('Aviso para todos · ' + esc(a.nome), a.aviso, a.avisoTipo, ['Nova atualização disponível! Toque em Atualizar.', 'Manutenção rápida hoje à noite. Pode ficar lento por alguns minutos.'],
-    (t, tipo) => FB.updateDoc(FB.doc(FB.db, 'apps', appId), {aviso: t, avisoTipo: tipo}).then(() => { fechar(); toast('Aviso enviado para todos ✓'); }).catch(erro));
-  if (a.aviso) $('avOk').insertAdjacentHTML('afterend', `<button class="btn d w" style="margin-top:8px" id="avDel">Tirar aviso de todos</button>`), $('avDel').onclick = () => FB.updateDoc(FB.doc(FB.db, 'apps', appId), {aviso: '', avisoTipo: ''}).then(() => { fechar(); toast('Aviso retirado'); }).catch(erro);
+  telaAviso('Aviso para todos · ' + esc(a.nome), a, ['info', 'atualizacao'], d => FB.updateDoc(FB.doc(FB.db, 'apps', appId), d).then(() => { fechar(); toast('Aviso enviado para todos ✓'); }).catch(erro));
+  if (a.aviso) $('avOk').insertAdjacentHTML('afterend', `<button class="btn d w" style="margin-top:8px" id="avDel">Tirar aviso de todos</button>`), $('avDel').onclick = () => FB.updateDoc(FB.doc(FB.db, 'apps', appId), {aviso: '', avisoTipo: '', avisoQuando: 0, avisoMuda: []}).then(() => { fechar(); toast('Aviso retirado'); }).catch(erro);
 }
 function editarLink(appId){
   const a = appDe(appId);
@@ -378,67 +579,81 @@ function editarLink(appId){
   };
 }
 
-/* ---------- WhatsApp ---------- */
-const wa = (num, txt) => { let n = soNum(num); if (n.length <= 11) n = '55' + n; window.open(`https://wa.me/${n}?text=${encodeURIComponent(txt)}`, '_blank'); };
+/* ---------- WhatsApp (o número não fica salvo: você escolhe o contato) ---------- */
+const wa = txt => window.open(`https://wa.me/?text=${encodeURIComponent(txt)}`, '_blank');
 function textoAcesso(c, senha){
   const a = appDe(c.app), s = situ(c);
   return `Olá! Seu acesso ao app está pronto 😊\n\n${a.url ? 'Link: ' + a.url + '\n' : ''}Usuário: ${c.usuario}\n${senha ? 'Senha: ' + senha + '\n' : ''}${s.k === 'teste' ? `\nVocê tem teste grátis até ${dataBR(c.fimTeste)}.\n` : ''}\n📲 Para ficar igual a um aplicativo: abra o link no Chrome, toque nos 3 pontinhos e em "Instalar app" (ou "Adicionar à tela inicial").\n\nQualquer dúvida, é só me chamar!\nGustavo Soluções`;
 }
 function mandarAcesso(id){
   const c = cli(id);
-  const sv = senhaValida(c.id);
-  abrir(cab('Mandar acesso') + `<p class="sb" style="line-height:1.45;margin-top:0">${sv ? 'A senha já vem preenchida. Se não quiser mandar a senha, apague o campo.' : TROCAS[c.id] ? 'O cliente trocou a senha sozinho, então ela não fica aqui. Mande sem senha ou use <b>Trocar senha</b>.' : 'A senha deste cliente não está guardada. Digite a senha (ou deixe em branco).'}</p>
-    <label>Senha do cliente</label><input id="maS" placeholder="opcional" value="${esc(sv)}"><button class="btn g w" style="margin-top:14px" id="maOk">📲 Abrir no WhatsApp</button>`);
-  $('maOk').onclick = () => { wa(c.whats, textoAcesso(c, $('maS').value.trim())); fechar(); };
+  abrir(cab('Mandar acesso') + `<p class="sb" style="line-height:1.45;margin-top:0">A senha não fica guardada. Se quiser mandar junto, digite aqui (ou deixe em branco). O WhatsApp abre e <b>você escolhe o contato</b>.</p>
+    <label>Senha do cliente (opcional)</label><input id="maS" placeholder="opcional" autocomplete="off"><button class="btn g w" style="margin-top:14px" id="maOk">📲 Abrir no WhatsApp</button>`);
+  $('maOk').onclick = () => { wa(textoAcesso(c, $('maS').value.trim())); fechar(); };
 }
 function msgPronta(id){
-  const c = cli(id), s = situ(c);
+  const c = cli(id), s = situ(c), p = pagInfo(c);
   const msgs = [
     ['Teste acabando', `Olá! Seu teste do app termina em ${s.f || 0} ${s.f === 1 ? 'dia' : 'dias'} (${dataBR(c.fimTeste)}). Gostou? Me chama que eu deixo a versão oficial liberada pra você 😊`],
-    ['Lembrete de pagamento', `Olá! Passando para lembrar que a mensalidade do app${c.valor ? ' (' + fmt(c.valor) + ')' : ''} vence dia ${c.vencimento || '__'}. Qualquer dúvida, estou à disposição!`],
+    ['Lembrete de pagamento', `Olá! Passando para lembrar que a mensalidade do app${c.valor ? ' (' + fmt(c.valor) + ')' : ''} vence dia ${p.prox ? dataBR(p.prox).slice(0, 5) : (c.vencimento || '__')}. Qualquer dúvida, estou à disposição!`],
+    ['Pagamento recebido', `Olá! Recebi seu pagamento${c.valor ? ' de ' + fmt(c.valor) : ''}. Obrigado! Seu app está liberado ✅`],
     ['Versão oficial liberada', 'Olá! Sua versão oficial do app já está liberada ✅ Pode continuar usando normalmente, sem limite de dias. Obrigado pela confiança!'],
-    ['Atualização nova', 'Olá! Saiu uma atualização no app. Quando abrir, toque em "Atualizar" na faixa lá em cima 😉']
+    ['Atualização nova', 'Olá! O app vai receber uma atualização. Não precisa fazer nada: ela entra sozinha e seus dados continuam iguais 😉']
   ];
-  abrir(cab('Mensagens prontas') + msgs.map((m, i) => `<div class="card pad" style="margin:8px 0"><div class="nm">${m[0]}</div><div class="sb" style="line-height:1.45;margin:4px 0 8px">${esc(m[1])}</div><button class="btn s g" data-i="${i}">Abrir no WhatsApp</button></div>`).join(''));
-  document.querySelectorAll('#modal [data-i]').forEach(b => b.onclick = () => { wa(c.whats, msgs[b.dataset.i][1]); fechar(); });
+  abrir(cab('Mensagens prontas') + `<p class="sb" style="margin:0 0 4px">O WhatsApp abre e você escolhe o contato.</p>` + msgs.map((m, i) => `<div class="card pad" style="margin:8px 0"><div class="nm">${m[0]}</div><div class="sb" style="line-height:1.45;margin:4px 0 8px">${esc(m[1])}</div><button class="btn s g" data-i="${i}">Abrir no WhatsApp</button></div>`).join(''));
+  document.querySelectorAll('#modal [data-i]').forEach(b => b.onclick = () => { wa(msgs[b.dataset.i][1]); fechar(); });
 }
 
-/* ---------- dados e cobrança ---------- */
-function editarDados(id){
+/* ---------- nome e cobrança ---------- */
+function editarNome(id){
   const c = cli(id);
-  abrir(cab('Editar dados') + `<label>Nome do cliente ou da loja</label><input id="dN" value="${esc(c.nome)}"><label>WhatsApp do cliente</label><input id="dW" inputmode="tel" value="${esc(c.whats || '')}" placeholder="(33) 99999-9999"><button class="btn p w" style="margin-top:14px" id="dOk">Salvar</button>`);
-  $('dOk').onclick = () => { const n = $('dN').value.trim(); if (!n) return toast('Digite o nome'); FB.updateDoc(cliRef(id), {nome: n, whats: $('dW').value.trim()}).then(() => { fechar(); toast('Salvo ✓'); }).catch(erro); };
+  abrir(cab('Editar nome') + `<label>Nome do cliente ou da loja</label><input id="dN" value="${esc(c.nome)}"><button class="btn p w" style="margin-top:14px" id="dOk">Salvar</button>`);
+  $('dOk').onclick = () => { const n = $('dN').value.trim(); if (!n) return toast('Digite o nome'); FB.updateDoc(cliRef(id), {nome: n}).then(() => { fechar(); log(id, 'mudou o nome para ' + n); toast('Salvo ✓'); }).catch(erro); };
 }
 function editarCobranca(id){
-  const c = cli(id);
-  abrir(cab('Cobrança') + `<div class="row2"><div><label>Mensalidade (R$)</label><input id="cV" inputmode="decimal" value="${c.valor ? String(c.valor).replace('.', ',') : ''}" placeholder="0,00"></div><div><label>Vence todo dia</label><input id="cD" inputmode="numeric" value="${esc(c.vencimento || '')}" placeholder="10"></div></div>
-    <label>Anotações</label><textarea id="cN" placeholder="Ex.: pagou adiantado, combinou desconto…">${esc(c.notas || '')}</textarea><button class="btn p w" style="margin-top:14px" id="cOk">Salvar</button>`);
-  $('cOk').onclick = () => {
+  const c = cli(id), notas = (PRIV[id] && PRIV[id].notas) || '';
+  abrir(cab('Mensalidade') + `<p class="sb" style="line-height:1.45;margin-top:0">O cliente vê o valor e o vencimento em <b>Ajustes › Meu plano</b>. As anotações só você vê.</p>
+    <div class="row2"><div><label>Mensalidade (R$)</label><input id="cV" inputmode="decimal" value="${c.valor ? String(c.valor).replace('.', ',') : ''}" placeholder="0,00"></div><div><label>Vence todo dia</label><input id="cD" inputmode="numeric" value="${esc(c.vencimento || '')}" placeholder="10"></div></div>
+    <label>Anotações (só você vê)</label><textarea id="cN" placeholder="Ex.: pagou adiantado, combinou desconto…">${esc(notas)}</textarea><button class="btn p w" style="margin-top:14px" id="cOk">Salvar</button>`);
+  $('cOk').onclick = async () => {
     let v = $('cV').value.replace(/[^\d,.]/g, ''); if (v.includes(',')) v = v.replace(/\./g, '').replace(',', '.');
     const dia = parseInt($('cD').value) || '';
-    FB.updateDoc(cliRef(id), {valor: parseFloat(v) || 0, vencimento: dia && dia >= 1 && dia <= 31 ? String(dia) : '', notas: $('cN').value.trim()}).then(() => { fechar(); toast('Salvo ✓'); }).catch(erro);
+    try {
+      await FB.updateDoc(cliRef(id), {valor: parseFloat(v) || 0, vencimento: dia && dia >= 1 && dia <= 31 ? String(dia) : ''});
+      await FB.setDoc(FB.doc(FB.db, 'privado', id), {notas: $('cN').value.trim()}, {merge: true});
+      fechar(); toast('Salvo ✓');
+    } catch(e) { erro(e); }
   };
 }
 
-/* ---------- criar cliente / senha / remover ---------- */
+/* ---------- criar cliente / senha / encerrar ---------- */
 async function criarLogin(appId, usuario, senha){
   const email = `${usuario}.${Math.random().toString(36).slice(2, 7)}@${appId}.${DOMINIO}`;
   const cred = await FB.createUserWithEmailAndPassword(FB.auth2, email, senha);
   const uid = cred.user.uid; await FB.signOut(FB.auth2);
   return {email, uid};
 }
+function senhaUmaVez(titulo, c, senha, extra){
+  abrir(cab(titulo) + `<div class="ok-box">Usuário: <b>${esc(c.usuario)}</b><br>Senha: <b>${esc(senha)}</b>${extra || ''}</div>
+    <div style="background:var(--warn-bg);color:var(--warn);font-size:13px;border-radius:10px;padding:10px 12px;margin-top:10px;line-height:1.45">⚠️ Copie ou mande agora. <b>Depois de fechar, a senha não aparece mais</b> (não fica guardada).</div>
+    <div class="row2" style="margin-top:12px"><button class="btn" id="suCop">📋 Copiar</button><button class="btn g" id="suZap">📲 WhatsApp</button></div>
+    <button class="btn w" style="margin-top:10px" id="suFim">Fechar</button>`);
+  $('suCop').onclick = () => (navigator.clipboard ? navigator.clipboard.writeText(`Usuário: ${c.usuario}\nSenha: ${senha}`) : Promise.reject()).then(() => toast('Copiado')).catch(() => toast('Não consegui copiar'));
+  $('suZap').onclick = () => wa(textoAcesso(c, senha));
+  return $('suFim');
+}
 function novoCliente(){
   const ops = APPS.map(a => `<option value="${esc(a.id)}" ${filtro === a.id ? 'selected' : ''}>${esc(a.nome)}</option>`).join('');
   abrir(cab('Novo cliente') + `
     <label>Nome do cliente ou da loja</label><input id="nN" placeholder="Ex.: Loja do João">
     <label>App</label>${APPS.length ? `<select id="nA">${ops}</select>` : `<input id="nA" value="estoque">`}
-    <div class="row2"><div><label>Usuário</label><input id="nU" autocapitalize="none" placeholder="ex.: joao"></div><div><label>Senha</label><input id="nS" placeholder="ex.: Joao2026"></div></div>
-    <div class="row2"><div><label>Dias de teste</label><input id="nD" inputmode="numeric" value="7"></div><div><label>WhatsApp (opcional)</label><input id="nW" inputmode="tel" placeholder="(33) 9…"></div></div>
-    <p class="sb" style="margin:8px 0 0">Senha: mínimo 6, com maiúscula e minúscula.</p>
+    <div class="row2"><div><label>Usuário</label><input id="nU" autocapitalize="none" placeholder="ex.: joao"></div><div><label>Senha</label><input id="nS" placeholder="ex.: Joao2026" autocomplete="off"></div></div>
+    <div class="row2"><div><label>Dias de teste</label><input id="nD" inputmode="numeric" value="7"></div><div></div></div>
+    <p class="sb" style="margin:8px 0 0">Senha: mínimo 6, com maiúscula e minúscula. Ela aparece só agora e não fica guardada.</p>
     <div id="nMsg"></div>
     <button class="btn p w" style="margin-top:16px" id="nOk">Criar cliente</button>`);
   $('nOk').onclick = async () => {
-    const nome = $('nN').value.trim(), app = normUser($('nA').value), usuario = normUser($('nU').value), senha = $('nS').value.trim(), dias = Math.max(1, parseInt($('nD').value) || 7), whats = $('nW').value.trim();
+    const nome = $('nN').value.trim(), app = normUser($('nA').value), usuario = normUser($('nU').value), senha = $('nS').value.trim(), dias = Math.max(1, parseInt($('nD').value) || 7);
     const m = t => { $('nMsg').innerHTML = `<div class="msg" style="margin-top:10px">${t}</div>`; };
     if (!nome || !app || !usuario) return m('Preencha nome, app e usuário.');
     if (!senhaForte(senha)) return m('A senha precisa ter pelo menos 6 caracteres, com uma letra maiúscula e uma minúscula. Ex.: Joao2026');
@@ -448,18 +663,14 @@ function novoCliente(){
       if ((await FB.getDoc(uref)).exists()) { $('nOk').textContent = 'Criar cliente'; $('nOk').disabled = false; return m(`Já existe o usuário "${usuario}" nesse app. Escolha outro.`); }
       const {email, uid} = await criarLogin(app, usuario, senha);
       const cid = rid(), b = FB.writeBatch(FB.db), agora = Date.now();
-      const novo = {nome, app, usuario, whats, codigo: novoCodigo(nome), indicacoes: [], status: 'teste', inicioTeste: agora, fimTeste: agora + dias * DIA, aviso: '', avisoTipo: '', criadoEm: agora};
+      const novo = {nome, app, usuario, codigo: novoCodigo(nome), indicacoes: [], pagamentos: [], status: 'teste', inicioTeste: agora, fimTeste: agora + dias * DIA, aviso: '', avisoTipo: '', criadoEm: agora};
       b.set(FB.doc(FB.db, 'clientes', cid), novo);
       b.set(uref, {email, cliente: cid});
       b.set(FB.doc(FB.db, 'acessos', uid), {cliente: cid});
-      b.set(FB.doc(FB.db, 'senhas', cid), {senha, em: agora});
       await b.commit();
-      const c = {id: cid, ...novo};
-      abrir(cab('Cliente criado ✓') + `<div class="ok-box">Usuário: <b>${esc(usuario)}</b><br>Senha: <b>${esc(senha)}</b><br>Teste: ${dias} dias (até ${dataBR(novo.fimTeste)})</div>
-        <p class="sb" style="margin:10px 0">A senha fica guardada no cadastro do cliente (só você vê).</p>
-        ${whats ? `<button class="btn g w" id="cZap">📲 Mandar acesso no WhatsApp</button>` : `<a class="btn g w" style="display:block;text-align:center;text-decoration:none" href="https://wa.me/?text=${encodeURIComponent(textoAcesso(c, senha))}" target="_blank">📲 Mandar acesso no WhatsApp</a>`}
-        <button class="btn w" style="margin-top:10px" onclick="fechar();abrirCli('${cid}')">Abrir cadastro do cliente</button>`);
-      if (whats) $('cZap').onclick = () => wa(whats, textoAcesso(c, senha));
+      log(cid, 'criou o cliente');
+      const fim = senhaUmaVez('Cliente criado ✓', {id: cid, ...novo}, senha, `<br>Teste: ${dias} dias (até ${dataBR(novo.fimTeste)})`);
+      fim.textContent = 'Abrir cadastro do cliente'; fim.onclick = () => { fechar(); abrirCli(cid); };
     } catch(e) { erro(e); $('nOk').textContent = 'Criar cliente'; $('nOk').disabled = false; m('Não deu certo: ' + (e.code || 'erro')); }
   };
 }
@@ -467,7 +678,7 @@ async function acessosDe(cid){ const s = await FB.getDocs(FB.query(FB.collection
 function novaSenha(id){
   const c = cli(id);
   abrir(cab('Nova senha · ' + esc(c.nome)) + `<p class="sb" style="line-height:1.45;margin-top:0">O usuário continua <b style="color:var(--tx)">${esc(c.usuario)}</b>. A senha antiga para de funcionar e o app dele pede para entrar de novo. Os dados não mudam.</p>
-    <label>Senha nova</label><input id="sN" placeholder="ex.: Loja2026"><p class="sb" style="margin:6px 0 0">Mínimo 6, com maiúscula e minúscula.</p><button class="btn p w" style="margin-top:14px" id="sOk">Trocar senha</button>`);
+    <label>Senha nova</label><input id="sN" placeholder="ex.: Loja2026" autocomplete="off"><p class="sb" style="margin:6px 0 0">Mínimo 6, com maiúscula e minúscula. Aparece só uma vez e não fica guardada.</p><button class="btn p w" style="margin-top:14px" id="sOk">Trocar senha</button>`);
   $('sOk').onclick = async () => {
     const senha = $('sN').value.trim(); if (!senhaForte(senha)) return toast('Mínimo 6, com maiúscula e minúscula');
     $('sOk').textContent = 'Trocando…'; $('sOk').disabled = true;
@@ -478,33 +689,40 @@ function novaSenha(id){
       antigos.forEach(a => b.delete(FB.doc(FB.db, 'acessos', a)));
       b.set(FB.doc(FB.db, 'acessos', uid), {cliente: id});
       b.set(FB.doc(FB.db, 'usuarios', c.app + '_' + c.usuario), {email, cliente: id});
-      b.set(FB.doc(FB.db, 'senhas', id), {senha, em: Date.now()});
+      b.update(cliRef(id), {senhaTrocadaEm: Date.now()});
       await b.commit();
-      abrir(cab('Senha trocada ✓') + `<div class="ok-box">Usuário: <b>${esc(c.usuario)}</b><br>Senha nova: <b>${esc(senha)}</b></div>
-        ${c.whats ? `<button class="btn g w" style="margin-top:12px" id="sZap">📲 Mandar no WhatsApp</button>` : ''}<button class="btn w" style="margin-top:10px" onclick="fechar()">Fechar</button>`);
-      if (c.whats) $('sZap').onclick = () => wa(c.whats, `Olá! Sua senha do app foi trocada.\n\nUsuário: ${c.usuario}\nSenha nova: ${senha}`);
+      log(id, 'trocou a senha do cliente');
+      const fim = senhaUmaVez('Senha trocada ✓', c, senha); fim.onclick = fechar;
     } catch(e) { erro(e); $('sOk').textContent = 'Trocar senha'; $('sOk').disabled = false; }
   };
 }
-function remover(id){
+async function refsDoCliente(c){
+  let refs = [];
+  for (const n of (COLECOES[c.app] || COLECOES.estoque)) { const s = await FB.getDocs(FB.collection(FB.db, 'dados', c.id, n)); refs = refs.concat(s.docs.map(d => FB.doc(FB.db, 'dados', c.id, n, d.id))); }
+  return refs;
+}
+async function apagarEmLotes(refs){ for (let i = 0; i < refs.length; i += 400) { const b = FB.writeBatch(FB.db); refs.slice(i, i + 400).forEach(r => b.delete(r)); await b.commit(); } }
+function encerrar(id){
   const c = cli(id);
-  confirmar('Remover cliente?', `<b>${esc(c.nome)}</b> vai sumir do painel e o login dele para de funcionar.`, 'Continuar', () => {
-    confirmar('Tem certeza?', 'Isso não pode ser desfeito. Se for só pausar, use <b>Bloquear</b>.', 'Sim, remover', async () => {
+  confirmar('Encerrar cliente?', `<b>${esc(c.nome)}</b> vai sair do painel, o login para de funcionar e <b>todos os dados dele são apagados da nuvem</b> (produtos, vendas, orçamentos, pagamentos e atividades).`, 'Continuar', async () => {
+    let refs; try { refs = await refsDoCliente(c); } catch(e) { return erro(e); }
+    confirmar('Última confirmação', `Vai apagar <b>${refs.length} ${refs.length === 1 ? 'registro' : 'registros'}</b> e remover <b>${esc(c.nome)}</b>. Não dá para desfazer.`, 'Encerrar e apagar tudo', async () => {
       try {
+        await FB.updateDoc(cliRef(id), {status: 'bloqueado', pausadoEm: Date.now()});
+        const extra = [FB.doc(FB.db, 'dados', id, 'cfg', 'geral'), FB.doc(FB.db, 'privado', id), FB.doc(FB.db, 'trocas', id), FB.doc(FB.db, 'senhas', id)];
+        const at = await FB.getDocs(FB.query(FB.collection(FB.db, 'atividades'), FB.where('cliente', '==', id)));
+        await apagarEmLotes(refs.concat(extra, at.docs.map(d => FB.doc(FB.db, 'atividades', d.id))));
         const antigos = await acessosDe(id), b = FB.writeBatch(FB.db);
         antigos.forEach(a => b.delete(FB.doc(FB.db, 'acessos', a)));
         b.delete(FB.doc(FB.db, 'usuarios', c.app + '_' + c.usuario));
         b.delete(cliRef(id));
-        b.delete(FB.doc(FB.db, 'senhas', id));
-        b.delete(FB.doc(FB.db, 'trocas', id));
-        await b.commit(); aberto = null; toast('Cliente removido');
+        await b.commit(); aberto = null; USO = null; toast('Cliente encerrado e dados apagados');
       } catch(e) { erro(e); }
     });
   });
 }
 
 /* ---------- senha forte ---------- */
-const senhaValida = id => TROCAS[id] && TROCAS[id] > (SENHAS_EM[id] || 0) ? '' : (SENHAS[id] || '');
 const senhaForte = a => a.length >= 6 && /[A-Z]/.test(a) && /[a-z]/.test(a);
 const dataHora = t => new Date(t).toLocaleDateString('pt-BR') + ' às ' + new Date(t).toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'});
 
@@ -515,7 +733,7 @@ function apagarDados(id){
     let docs = [];
     try { for (const n of cols) { const s = await FB.getDocs(FB.collection(FB.db, 'dados', id, n)); docs = docs.concat(s.docs.map(d => FB.doc(FB.db, 'dados', id, n, d.id))); } } catch(e) { return erro(e); }
     confirmar('Última confirmação', `Vai apagar <b>${docs.length} ${docs.length === 1 ? 'registro' : 'registros'}</b>. Não dá para desfazer.`, 'Apagar tudo', async () => {
-      try { for (let i = 0; i < docs.length; i += 400) { const b = FB.writeBatch(FB.db); docs.slice(i, i + 400).forEach(r => b.delete(r)); await b.commit(); } toast('Dados apagados ✓'); } catch(e) { erro(e); }
+      try { for (let i = 0; i < docs.length; i += 400) { const b = FB.writeBatch(FB.db); docs.slice(i, i + 400).forEach(r => b.delete(r)); await b.commit(); } log(id, 'apagou os dados de exemplo'); USO = null; toast('Dados apagados ✓'); } catch(e) { erro(e); }
     });
   });
 }
@@ -552,8 +770,9 @@ function telaIndicacoes(){
     .map(([k, n]) => `<button class="chip ${filtroInd === k ? 'on' : ''}" onclick="filtroInd='${k}';render()">${n}</button>`).join('');
   const ac = achado ? cli(achado) : null;
   return topo() + `<div class="wrap">
-    <button class="btn s" onclick="sairIndicacoes()" style="margin-bottom:12px">← Voltar</button>
+    ${LARGO() ? '' : '<button class="btn s" onclick="sairIndicacoes()" style="margin-bottom:12px">← Voltar</button>'}
     <div class="row" style="gap:8px;margin-bottom:2px"><div class="tt" style="font-size:21px">🎁 Indicações</div><span class="sb">vale para todos os apps</span></div>
+    <div class="${LARGO() ? 'g2i' : ''}"><div>
     <div class="secao">Registrar indicação</div>
     <div class="card pad"><label style="margin-top:0">Código que o amigo falou</label>
       <div class="row"><input id="iCod" placeholder="Ex.: MAT-7K2" autocapitalize="characters" autocomplete="off" style="letter-spacing:.08em;font-weight:600;text-transform:uppercase" onkeydown="if(event.key==='Enter')buscarCodigo()"><button class="btn" onclick="buscarCodigo()">Buscar</button></div>
@@ -564,13 +783,14 @@ function telaIndicacoes(){
     <div class="card pad"><label style="margin-top:0">Desconto por indicação que contratar (R$)</label>
       <div class="row"><input id="iVal" inputmode="decimal" value="${String(VALOR_IND).replace('.', ',')}"><button class="btn p" onclick="salvarValorInd()">Salvar</button></div>
       <p class="sb" style="margin:8px 0 0">Todos os apps mostram sempre o valor atual.</p></div>
+    </div><div>
     <div class="secao">Andamento das indicações</div>
     <div class="chips">${chips}</div>
     <div class="card">${lista.length ? lista.map(i => { const [t, cor] = ST_IND[i.status] || ST_IND.teste; return `<div class="pad" style="border-bottom:1px solid var(--bd)">
       <div class="row" style="justify-content:space-between;align-items:flex-start;gap:8px"><div style="min-width:0"><div class="nm">${esc(i.cnome)} · Indicação nº ${i.n}</div><div class="sb">${esc(i.ccod || '')} · ${esc(nomeApp(i.capp))} · ${dataBR(i.data)}</div></div><span class="pill" style="background:var(--${cor}-bg);color:var(--${cor})">${i.status === 'fechou' ? 'Fechou · dar ' + fmt(VALOR_IND) : t}</span></div>
       <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:8px">${Object.entries(ST_IND).map(([k, v]) => `<button class="btn s" style="${i.status === k ? 'background:var(--pri-bg);border-color:var(--pri);color:var(--pri)' : ''}" onclick="mudarInd('${i.cid}',${i.n},'${k}')">${v[0]}</button>`).join('')}<button class="mini" style="margin-left:auto" onclick="apagarInd('${i.cid}',${i.n})">Apagar</button></div></div>`; }).join('') : '<div class="vazio">Nenhuma indicação aqui.</div>'}</div>
     <p class="sb" style="line-height:1.4">O cliente vê o andamento no app dele, em Ajustes › Indique e ganhe.</p>
-  </div>`;
+  </div></div></div>`;
 }
 const proxN = c => (c.indicacoes || []).reduce((m, i) => Math.max(m, i.n || 0), 0) + 1;
 function buscarCodigo(){
@@ -608,12 +828,18 @@ window.addEventListener('fb-pronto', () => {
     $('app').innerHTML = '<div class="carregando">Carregando…</div>'; iniciar();
   });
 });
+// Atualização automática: quando sai versão nova no GitHub, recarrega sozinho (sem atrapalhar quem está digitando).
+async function versaoNova(){ try { const r = await fetch(location.pathname + '?v=' + Date.now(), {cache: 'no-store'}); const t = await r.text(); const m = t.match(/const VERSAO = '([^']+)'/); return m && m[1] !== VERSAO; } catch(e) { return false; } }
+let ultimaChecagem = Date.now();
+async function checarVersao(){ if (Date.now() - ultimaChecagem < 30 * 60000) return; ultimaChecagem = Date.now(); if (await versaoNova() && !$('modal').innerHTML && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) location.reload(); }
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checarVersao(); });
+setInterval(checarVersao, 5 * 60000);
 setInterval(() => { if (window.FB && FB.auth.currentUser && !$('modal').innerHTML && !(document.activeElement && document.activeElement.tagName === 'INPUT')) render(); }, 60000);
 </script>
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { getAuth, initializeAuth, inMemoryPersistence, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-import { getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, collection, onSnapshot, writeBatch, query, where } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, deleteField, getCountFromServer, collection, onSnapshot, writeBatch, query, where } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 const firebaseConfig = {
   apiKey: "AIzaSyDV4fZ-mUTe8uCW4ij7lGiUzQ7ICd7ON3I",
   authDomain: "gustavosolucao-ef785.firebaseapp.com",
@@ -625,7 +851,7 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const app2 = initializeApp(firebaseConfig, 'criador');
 window.FB = {auth: getAuth(app), auth2: initializeAuth(app2, {persistence: inMemoryPersistence}), db: getFirestore(app),
-  onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, doc, getDoc, getDocs, setDoc, updateDoc, collection, onSnapshot, writeBatch, query, where};
+  onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, deleteField, getCountFromServer, collection, onSnapshot, writeBatch, query, where};
 window.dispatchEvent(new Event('fb-pronto'));
 </script>
 </body>
