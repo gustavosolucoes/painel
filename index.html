@@ -164,7 +164,8 @@ function verSenha(id, b){ const i = document.getElementById(id); const ver = i.t
 const ADMIN = 'admin@gustavosolucoes.com';
 const DOMINIO = 'gustavosolucoes.com';
 const DIA = 86400000;
-let SENHAS = {}, APPS = [], CLIS = [], filtro = 'todos', busca = '', unsubs = [], msgLogin = '', aberto = null;
+let SENHAS = {}, SENHAS_EM = {}, TROCAS = {}, VALOR_IND = 10, APPS = [], CLIS = [], filtro = 'todos', busca = '', unsubs = [], msgLogin = '', aberto = null, telaAtual = 'inicio', filtroInd = 'todas', achado = null;
+const COLECOES = {estoque: ['produtos', 'vendas', 'orcamentos']};
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -213,8 +214,10 @@ function telaLogin(){
 function iniciar(){
   unsubs.forEach(u => u()); unsubs = [];
   unsubs.push(FB.onSnapshot(FB.collection(FB.db, 'apps'), s => { APPS = s.docs.map(d => ({id: d.id, ...d.data()})); render(); }, erro));
-  unsubs.push(FB.onSnapshot(FB.collection(FB.db, 'clientes'), s => { CLIS = s.docs.map(d => ({id: d.id, ...d.data()})); render(); }, erro));
-  unsubs.push(FB.onSnapshot(FB.collection(FB.db, 'senhas'), s => { SENHAS = {}; s.docs.forEach(d => SENHAS[d.id] = d.data().senha); if (aberto) render(); }, e => console.error(e)));
+  unsubs.push(FB.onSnapshot(FB.collection(FB.db, 'clientes'), s => { CLIS = s.docs.map(d => ({id: d.id, ...d.data()})); gerarCodigosFaltando(); render(); }, erro));
+  unsubs.push(FB.onSnapshot(FB.collection(FB.db, 'trocas'), s => { TROCAS = {}; s.docs.forEach(d => { const e = d.data().em; TROCAS[d.id] = e && e.toMillis ? e.toMillis() : (typeof e === 'number' ? e : 0); }); render(); }, e => console.error(e)));
+  unsubs.push(FB.onSnapshot(FB.doc(FB.db, 'config', 'indicacao'), s => { const v = s.exists() ? Number(s.data().valor) : NaN; VALOR_IND = v > 0 ? v : 10; render(); }, e => console.error(e)));
+  unsubs.push(FB.onSnapshot(FB.collection(FB.db, 'senhas'), s => { SENHAS = {}; SENHAS_EM = {}; s.docs.forEach(d => { SENHAS[d.id] = d.data().senha; SENHAS_EM[d.id] = d.data().em || 0; }); if (aberto) render(); }, e => console.error(e)));
 }
 const appDe = id => APPS.find(a => a.id === id) || {id, nome: id, url: ''};
 const nomeApp = id => appDe(id).nome;
@@ -234,7 +237,9 @@ const prevAviso = (txt, tipo) => { const [ic, , cor] = TIPOS[tipo] || TIPOS.info
 function render(){
   if (!FB.auth.currentUser) return;
   if (aberto && !cli(aberto)) aberto = null;
-  $('app').innerHTML = aberto ? telaCliente(cli(aberto)) : telaInicio();
+  const a = document.activeElement, foco = a && a.id && a.closest && a.closest('#app') ? [a.id, a.selectionStart] : null;
+  $('app').innerHTML = aberto ? telaCliente(cli(aberto)) : telaAtual === 'indicacoes' ? telaIndicacoes() : telaInicio();
+  if (foco && $(foco[0])) { const i = $(foco[0]); i.focus(); try { i.setSelectionRange(foco[1], foco[1]); } catch(e) {} }
 }
 function topo(){
   return `<div class="hdr"><div class="row" style="gap:10px"><div class="logo">GS</div><div><div class="tt" style="font-size:18px">Painel</div><div class="loja">Gustavo Soluções</div></div></div>
@@ -253,7 +258,7 @@ function telaInicio(){
       <div class="met m-warn"><div class="l">Teste vencido</div><div class="v">${conta('vencido')}</div></div>
       <div class="met m-err"><div class="l">Bloqueados</div><div class="v">${conta('bloqueado')}</div></div>
     </div>
-    <button class="btn p w" onclick="novoCliente()">+ Novo cliente</button>
+    <div class="row2"><button class="btn p" onclick="novoCliente()">+ Novo cliente</button><button class="btn" onclick="irIndicacoes()">🎁 Indicações${contaInd('teste') + contaInd('fechou') ? ` <span class="pill" style="background:var(--warn-bg);color:var(--warn)">${contaInd('teste') + contaInd('fechou')}</span>` : ''}</button></div>
     <div class="secao">Seus apps</div>
     <div class="card">${APPS.length ? APPS.map(a => {
       const n = CLIS.filter(c => c.app === a.id).length;
@@ -275,8 +280,8 @@ function linhaCli(c){
     <div class="sb">${esc(nomeApp(c.app))} · ${esc(c.usuario)}${c.aviso ? ' · 📢' : ''}</div>
     ${s.k === 'teste' ? `<div class="barra"><i style="width:${pct}%"></i></div>` : ''}</div><span class="sb" style="font-size:18px">›</span></div>`;
 }
-function abrirCli(id){ aberto = id; render(); window.scrollTo(0, 0); }
-function voltar(){ aberto = null; render(); window.scrollTo(0, 0); }
+function abrirCli(id){ telaAtual = 'inicio'; aberto = id; render(); window.scrollTo(0, 0); }
+function voltar(){ aberto = null; telaAtual = 'inicio'; render(); window.scrollTo(0, 0); }
 
 function acao(ico, titulo, explica, botoes, extra = ''){
   return `<div class="acao"><div class="ico">${ico}</div><div class="tx"><div class="tt2">${titulo}</div><div class="ex">${explica}</div>${extra}<div class="bt">${botoes}</div></div></div>`;
@@ -299,8 +304,9 @@ function telaCliente(c){
     `<button class="btn" onclick="editarCobranca('${c.id}')">Editar</button>`,
     `<div class="info" style="border-radius:10px;overflow:hidden;margin-top:8px"><div><div class="l">Mensalidade</div><div class="v">${c.valor ? fmt(c.valor) : '—'}</div></div><div><div class="l">Vence todo dia</div><div class="v">${c.vencimento || '—'}</div></div></div>${c.notas ? `<div class="avprev" style="background:var(--bg);color:var(--tx)">📝 ${esc(c.notas)}</div>` : ''}`);
   const acesso =
-    acao('🔑', 'Trocar senha', 'Cria uma senha nova (fica guardada aqui no cadastro). A antiga para de funcionar e o app do cliente pede para entrar de novo. Os dados não mudam.', `<button class="btn" onclick="novaSenha('${c.id}')">Trocar senha</button>`) +
+    acao('🔑', 'Trocar senha', 'Use quando o cliente esquecer a senha. Cria uma senha nova (fica guardada aqui no cadastro). A antiga para de funcionar e o app do cliente pede para entrar de novo. Os dados não mudam.', `<button class="btn" onclick="novaSenha('${c.id}')">Trocar senha</button>`) +
     acao('✏️', 'Editar dados', 'Nome do cliente e WhatsApp.', `<button class="btn" onclick="editarDados('${c.id}')">Editar</button>`) +
+    acao('🧹', 'Apagar dados de exemplo', 'Apaga <b>todos os produtos, vendas e orçamentos</b> do app deste cliente, para ele começar do zero. O nome da loja continua. Pede confirmação duas vezes.', `<button class="btn d" onclick="apagarDados('${c.id}')">Apagar dados</button>`) +
     acao('🗑️', 'Remover cliente', 'Apaga o cliente do painel e o login para de funcionar. Para só pausar, use <b>Bloquear</b>.', `<button class="btn d" onclick="remover('${c.id}')">Remover</button>`);
   return topo() + `<div class="wrap">
     <button class="btn s" onclick="voltar()" style="margin-bottom:12px">← Voltar</button>
@@ -308,7 +314,8 @@ function telaCliente(c){
       <div style="flex:1;min-width:0"><div class="nm" style="font-size:18px">${esc(c.nome)}</div><div class="sb">${esc(a.nome)}</div></div>${pill(s)}</div>
       <div class="info"><div><div class="l">Usuário</div><div class="v">${esc(c.usuario)}</div></div><div><div class="l">WhatsApp</div><div class="v">${esc(c.whats || '—')}</div></div>
       <div><div class="l">Cliente desde</div><div class="v">${dataBR(c.criadoEm)}</div></div><div><div class="l">${c.status === 'ativo' ? 'Oficial desde' : 'Teste até'}</div><div class="v">${dataBR(c.status === 'ativo' ? c.ativadoEm : c.fimTeste)}</div></div>
-      <div style="grid-column:1 / -1"><div class="l">Senha</div>${SENHAS[c.id] ? `<div class="row" style="justify-content:space-between"><div class="v" id="senhaTxt" data-s="${esc(SENHAS[c.id])}" style="letter-spacing:.08em">••••••••</div><div class="row"><button class="olho" style="position:static;transform:none;border:none;background:none;color:var(--tx2)" aria-label="Mostrar senha" onclick="verSenhaCli(this)">${OLHO_AB}</button><button class="btn s" onclick="copiarSenha('${c.id}')">Copiar</button></div></div>` : `<div class="sb" style="margin-top:2px">Não registrada. Use <b>Trocar senha</b> uma vez para ela ficar guardada aqui.</div>`}</div></div>
+      <div style="grid-column:1 / -1"><div class="l">Senha</div>${TROCAS[c.id] && TROCAS[c.id] > (SENHAS_EM[c.id] || 0) ? `<div class="v">Trocada pelo cliente em ${dataHora(TROCAS[c.id])}</div><div class="sb" style="margin-top:2px;line-height:1.4">A senha antiga não vale mais. Se ele esquecer, use <b>Trocar senha</b> aqui embaixo.</div>` : SENHAS[c.id] ? `<div class="row" style="justify-content:space-between"><div class="v" id="senhaTxt" data-s="${esc(SENHAS[c.id])}" style="letter-spacing:.08em">••••••••</div><div class="row"><button class="olho" style="position:static;transform:none;border:none;background:none;color:var(--tx2)" aria-label="Mostrar senha" onclick="verSenhaCli(this)">${OLHO_AB}</button><button class="btn s" onclick="copiarSenha('${c.id}')">Copiar</button></div></div>` : `<div class="sb" style="margin-top:2px">Não registrada. Use <b>Trocar senha</b> uma vez para ela ficar guardada aqui.</div>`}</div>
+      <div style="grid-column:1 / -1"><div class="l">Código de indicação</div><div class="row" style="justify-content:space-between"><div class="v" style="letter-spacing:.08em">${esc(c.codigo || 'gerando…')}</div><div class="sb">${(c.indicacoes || []).length} ${(c.indicacoes || []).length === 1 ? 'indicação' : 'indicações'} · ${((k) => k + (k === 1 ? ' fechou' : ' fecharam'))((c.indicacoes || []).filter(i => i.status === 'fechou' || i.status === 'desconto').length)}</div></div></div></div>
       ${a.url ? `<div class="pad"><a class="btn w" style="display:block;text-align:center;text-decoration:none" href="${esc(a.url)}" target="_blank">🔗 Abrir o app (${esc(a.url.replace(/^https?:\/\//, ''))})</a></div>` : ''}
     </div>
     <div class="secao">Situação</div><div class="card">${sitAcoes}</div>
@@ -379,8 +386,9 @@ function textoAcesso(c, senha){
 }
 function mandarAcesso(id){
   const c = cli(id);
-  abrir(cab('Mandar acesso') + `<p class="sb" style="line-height:1.45;margin-top:0">${SENHAS[c.id] ? 'A senha já vem preenchida. Se não quiser mandar a senha, apague o campo.' : 'A senha deste cliente não está guardada. Digite a senha (ou deixe em branco).'}</p>
-    <label>Senha do cliente</label><input id="maS" placeholder="opcional" value="${esc(SENHAS[c.id] || '')}"><button class="btn g w" style="margin-top:14px" id="maOk">📲 Abrir no WhatsApp</button>`);
+  const sv = senhaValida(c.id);
+  abrir(cab('Mandar acesso') + `<p class="sb" style="line-height:1.45;margin-top:0">${sv ? 'A senha já vem preenchida. Se não quiser mandar a senha, apague o campo.' : TROCAS[c.id] ? 'O cliente trocou a senha sozinho, então ela não fica aqui. Mande sem senha ou use <b>Trocar senha</b>.' : 'A senha deste cliente não está guardada. Digite a senha (ou deixe em branco).'}</p>
+    <label>Senha do cliente</label><input id="maS" placeholder="opcional" value="${esc(sv)}"><button class="btn g w" style="margin-top:14px" id="maOk">📲 Abrir no WhatsApp</button>`);
   $('maOk').onclick = () => { wa(c.whats, textoAcesso(c, $('maS').value.trim())); fechar(); };
 }
 function msgPronta(id){
@@ -424,22 +432,23 @@ function novoCliente(){
   abrir(cab('Novo cliente') + `
     <label>Nome do cliente ou da loja</label><input id="nN" placeholder="Ex.: Loja do João">
     <label>App</label>${APPS.length ? `<select id="nA">${ops}</select>` : `<input id="nA" value="estoque">`}
-    <div class="row2"><div><label>Usuário</label><input id="nU" autocapitalize="none" placeholder="ex.: joao"></div><div><label>Senha (mín. 6)</label><input id="nS" placeholder="ex.: joao2026"></div></div>
+    <div class="row2"><div><label>Usuário</label><input id="nU" autocapitalize="none" placeholder="ex.: joao"></div><div><label>Senha</label><input id="nS" placeholder="ex.: Joao2026"></div></div>
     <div class="row2"><div><label>Dias de teste</label><input id="nD" inputmode="numeric" value="7"></div><div><label>WhatsApp (opcional)</label><input id="nW" inputmode="tel" placeholder="(33) 9…"></div></div>
+    <p class="sb" style="margin:8px 0 0">Senha: mínimo 6, com maiúscula e minúscula.</p>
     <div id="nMsg"></div>
     <button class="btn p w" style="margin-top:16px" id="nOk">Criar cliente</button>`);
   $('nOk').onclick = async () => {
     const nome = $('nN').value.trim(), app = normUser($('nA').value), usuario = normUser($('nU').value), senha = $('nS').value.trim(), dias = Math.max(1, parseInt($('nD').value) || 7), whats = $('nW').value.trim();
     const m = t => { $('nMsg').innerHTML = `<div class="msg" style="margin-top:10px">${t}</div>`; };
     if (!nome || !app || !usuario) return m('Preencha nome, app e usuário.');
-    if (senha.length < 6) return m('A senha precisa ter pelo menos 6 caracteres.');
+    if (!senhaForte(senha)) return m('A senha precisa ter pelo menos 6 caracteres, com uma letra maiúscula e uma minúscula. Ex.: Joao2026');
     $('nOk').textContent = 'Criando…'; $('nOk').disabled = true;
     try {
       const uref = FB.doc(FB.db, 'usuarios', app + '_' + usuario);
       if ((await FB.getDoc(uref)).exists()) { $('nOk').textContent = 'Criar cliente'; $('nOk').disabled = false; return m(`Já existe o usuário "${usuario}" nesse app. Escolha outro.`); }
       const {email, uid} = await criarLogin(app, usuario, senha);
       const cid = rid(), b = FB.writeBatch(FB.db), agora = Date.now();
-      const novo = {nome, app, usuario, whats, status: 'teste', inicioTeste: agora, fimTeste: agora + dias * DIA, aviso: '', avisoTipo: '', criadoEm: agora};
+      const novo = {nome, app, usuario, whats, codigo: novoCodigo(nome), indicacoes: [], status: 'teste', inicioTeste: agora, fimTeste: agora + dias * DIA, aviso: '', avisoTipo: '', criadoEm: agora};
       b.set(FB.doc(FB.db, 'clientes', cid), novo);
       b.set(uref, {email, cliente: cid});
       b.set(FB.doc(FB.db, 'acessos', uid), {cliente: cid});
@@ -458,9 +467,9 @@ async function acessosDe(cid){ const s = await FB.getDocs(FB.query(FB.collection
 function novaSenha(id){
   const c = cli(id);
   abrir(cab('Nova senha · ' + esc(c.nome)) + `<p class="sb" style="line-height:1.45;margin-top:0">O usuário continua <b style="color:var(--tx)">${esc(c.usuario)}</b>. A senha antiga para de funcionar e o app dele pede para entrar de novo. Os dados não mudam.</p>
-    <label>Senha nova (mín. 6)</label><input id="sN"><button class="btn p w" style="margin-top:14px" id="sOk">Trocar senha</button>`);
+    <label>Senha nova</label><input id="sN" placeholder="ex.: Loja2026"><p class="sb" style="margin:6px 0 0">Mínimo 6, com maiúscula e minúscula.</p><button class="btn p w" style="margin-top:14px" id="sOk">Trocar senha</button>`);
   $('sOk').onclick = async () => {
-    const senha = $('sN').value.trim(); if (senha.length < 6) return toast('Mínimo 6 caracteres');
+    const senha = $('sN').value.trim(); if (!senhaForte(senha)) return toast('Mínimo 6, com maiúscula e minúscula');
     $('sOk').textContent = 'Trocando…'; $('sOk').disabled = true;
     try {
       const antigos = await acessosDe(id);
@@ -487,10 +496,109 @@ function remover(id){
         b.delete(FB.doc(FB.db, 'usuarios', c.app + '_' + c.usuario));
         b.delete(cliRef(id));
         b.delete(FB.doc(FB.db, 'senhas', id));
+        b.delete(FB.doc(FB.db, 'trocas', id));
         await b.commit(); aberto = null; toast('Cliente removido');
       } catch(e) { erro(e); }
     });
   });
+}
+
+/* ---------- senha forte ---------- */
+const senhaValida = id => TROCAS[id] && TROCAS[id] > (SENHAS_EM[id] || 0) ? '' : (SENHAS[id] || '');
+const senhaForte = a => a.length >= 6 && /[A-Z]/.test(a) && /[a-z]/.test(a);
+const dataHora = t => new Date(t).toLocaleDateString('pt-BR') + ' às ' + new Date(t).toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'});
+
+/* ---------- apagar dados de exemplo ---------- */
+function apagarDados(id){
+  const c = cli(id), cols = COLECOES[c.app] || COLECOES.estoque;
+  confirmar('Apagar dados do app?', `Vai apagar <b>todos os produtos, vendas e orçamentos</b> de <b>${esc(c.nome)}</b>. O login e o nome da loja continuam.`, 'Continuar', async () => {
+    let docs = [];
+    try { for (const n of cols) { const s = await FB.getDocs(FB.collection(FB.db, 'dados', id, n)); docs = docs.concat(s.docs.map(d => FB.doc(FB.db, 'dados', id, n, d.id))); } } catch(e) { return erro(e); }
+    confirmar('Última confirmação', `Vai apagar <b>${docs.length} ${docs.length === 1 ? 'registro' : 'registros'}</b>. Não dá para desfazer.`, 'Apagar tudo', async () => {
+      try { for (let i = 0; i < docs.length; i += 400) { const b = FB.writeBatch(FB.db); docs.slice(i, i + 400).forEach(r => b.delete(r)); await b.commit(); } toast('Dados apagados ✓'); } catch(e) { erro(e); }
+    });
+  });
+}
+
+/* ---------- INDICAÇÕES (servem para todos os apps) ---------- */
+const LETRAS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const limpaCod = t => String(t || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const codigosGerando = {};
+function novoCodigo(nome){
+  const usados = new Set(CLIS.map(c => limpaCod(c.codigo)).concat(Object.values(codigosGerando).map(limpaCod)));
+  const pre = (norm(nome).toUpperCase().replace(/[^A-Z]/g, '') + 'XXX').slice(0, 3);
+  for (let t = 0; t < 500; t++) {
+    let suf = ''; for (let i = 0; i < 3; i++) suf += LETRAS[Math.floor(Math.random() * LETRAS.length)];
+    const cod = pre + '-' + suf;
+    if (!usados.has(limpaCod(cod))) return cod;
+  }
+  return pre + '-' + Date.now().toString(36).toUpperCase().slice(-5);
+}
+function gerarCodigosFaltando(){
+  CLIS.filter(c => !c.codigo && !codigosGerando[c.id]).forEach(c => {
+    const cod = novoCodigo(c.nome); codigosGerando[c.id] = cod;
+    FB.updateDoc(cliRef(c.id), {codigo: cod}).catch(e => { console.error(e); delete codigosGerando[c.id]; });
+  });
+}
+const ST_IND = {teste: ['Em teste', 'warn'], fechou: ['Fechou', 'blue'], naofechou: ['Não fechou', 'err'], desconto: ['Desconto dado', 'ok']};
+const todasInd = () => CLIS.flatMap(c => (c.indicacoes || []).map(i => ({...i, cid: c.id, cnome: c.nome, ccod: c.codigo, capp: c.app})));
+const contaInd = st => todasInd().filter(i => i.status === st).length;
+function irIndicacoes(){ telaAtual = 'indicacoes'; aberto = null; achado = null; render(); window.scrollTo(0, 0); }
+function sairIndicacoes(){ telaAtual = 'inicio'; render(); window.scrollTo(0, 0); }
+function telaIndicacoes(){
+  const todas = todasInd().sort((a, b) => (b.data || 0) - (a.data || 0));
+  const lista = todas.filter(i => filtroInd === 'todas' || i.status === filtroInd);
+  const chips = [['todas', `Todas (${todas.length})`]].concat(Object.entries(ST_IND).map(([k, v]) => [k, v[0]]))
+    .map(([k, n]) => `<button class="chip ${filtroInd === k ? 'on' : ''}" onclick="filtroInd='${k}';render()">${n}</button>`).join('');
+  const ac = achado ? cli(achado) : null;
+  return topo() + `<div class="wrap">
+    <button class="btn s" onclick="sairIndicacoes()" style="margin-bottom:12px">← Voltar</button>
+    <div class="row" style="gap:8px;margin-bottom:2px"><div class="tt" style="font-size:21px">🎁 Indicações</div><span class="sb">vale para todos os apps</span></div>
+    <div class="secao">Registrar indicação</div>
+    <div class="card pad"><label style="margin-top:0">Código que o amigo falou</label>
+      <div class="row"><input id="iCod" placeholder="Ex.: MAT-7K2" autocapitalize="characters" autocomplete="off" style="letter-spacing:.08em;font-weight:600;text-transform:uppercase" onkeydown="if(event.key==='Enter')buscarCodigo()"><button class="btn" onclick="buscarCodigo()">Buscar</button></div>
+      <div id="iRes">${ac ? `<div class="ok-box" style="margin-top:10px">✅ Código de <b>${esc(ac.nome)}</b><br><span class="sb" style="color:inherit">App: ${esc(nomeApp(ac.app))} · já tem ${(ac.indicacoes || []).length} ${(ac.indicacoes || []).length === 1 ? 'indicação' : 'indicações'}</span></div>
+        <button class="btn p w" style="margin-top:10px" onclick="registrarInd('${ac.id}')">Registrar como Indicação nº ${proxN(ac)}</button>` : ''}</div>
+      <p class="sb" style="line-height:1.4;margin:8px 0 0">Não guarda nome nem telefone do amigo. Depois cadastre ele normalmente em "+ Novo cliente".</p></div>
+    <div class="secao">Valor do desconto</div>
+    <div class="card pad"><label style="margin-top:0">Desconto por indicação que contratar (R$)</label>
+      <div class="row"><input id="iVal" inputmode="decimal" value="${String(VALOR_IND).replace('.', ',')}"><button class="btn p" onclick="salvarValorInd()">Salvar</button></div>
+      <p class="sb" style="margin:8px 0 0">Todos os apps mostram sempre o valor atual.</p></div>
+    <div class="secao">Andamento das indicações</div>
+    <div class="chips">${chips}</div>
+    <div class="card">${lista.length ? lista.map(i => { const [t, cor] = ST_IND[i.status] || ST_IND.teste; return `<div class="pad" style="border-bottom:1px solid var(--bd)">
+      <div class="row" style="justify-content:space-between;align-items:flex-start;gap:8px"><div style="min-width:0"><div class="nm">${esc(i.cnome)} · Indicação nº ${i.n}</div><div class="sb">${esc(i.ccod || '')} · ${esc(nomeApp(i.capp))} · ${dataBR(i.data)}</div></div><span class="pill" style="background:var(--${cor}-bg);color:var(--${cor})">${i.status === 'fechou' ? 'Fechou · dar ' + fmt(VALOR_IND) : t}</span></div>
+      <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:8px">${Object.entries(ST_IND).map(([k, v]) => `<button class="btn s" style="${i.status === k ? 'background:var(--pri-bg);border-color:var(--pri);color:var(--pri)' : ''}" onclick="mudarInd('${i.cid}',${i.n},'${k}')">${v[0]}</button>`).join('')}<button class="mini" style="margin-left:auto" onclick="apagarInd('${i.cid}',${i.n})">Apagar</button></div></div>`; }).join('') : '<div class="vazio">Nenhuma indicação aqui.</div>'}</div>
+    <p class="sb" style="line-height:1.4">O cliente vê o andamento no app dele, em Ajustes › Indique e ganhe.</p>
+  </div>`;
+}
+const proxN = c => (c.indicacoes || []).reduce((m, i) => Math.max(m, i.n || 0), 0) + 1;
+function buscarCodigo(){
+  const t = limpaCod($('iCod').value); if (!t) return toast('Digite o código');
+  const c = CLIS.find(x => limpaCod(x.codigo) === t);
+  if (!c) { achado = null; $('iRes').innerHTML = '<div class="msg" style="margin-top:10px">Código não encontrado. Confira as letras com o amigo.</div>'; return; }
+  achado = c.id; render();
+}
+function registrarInd(id){
+  const c = cli(id), n = proxN(c);
+  confirmar('Registrar indicação?', `Fica como <b>Indicação nº ${n}</b> de <b>${esc(c.nome)}</b>, com andamento <b>Em teste</b>.`, 'Registrar', () => {
+    FB.updateDoc(cliRef(id), {indicacoes: (c.indicacoes || []).concat([{n, data: Date.now(), status: 'teste'}])}).then(() => { achado = null; render(); toast('Indicação registrada ✓'); }).catch(erro);
+  }, false);
+}
+function mudarInd(id, n, st){
+  const c = cli(id);
+  FB.updateDoc(cliRef(id), {indicacoes: (c.indicacoes || []).map(i => i.n === n ? {...i, status: st} : i)}).then(() => toast('Andamento: ' + ST_IND[st][0])).catch(erro);
+}
+function apagarInd(id, n){
+  const c = cli(id);
+  confirmar('Apagar indicação?', `A <b>Indicação nº ${n}</b> de <b>${esc(c.nome)}</b> some do painel e do app dele.`, 'Apagar', () => {
+    FB.updateDoc(cliRef(id), {indicacoes: (c.indicacoes || []).filter(i => i.n !== n)}).then(() => toast('Indicação apagada')).catch(erro);
+  });
+}
+function salvarValorInd(){
+  let v = $('iVal').value.replace(/[^\d,.]/g, ''); if (v.includes(',')) v = v.replace(/\./g, '').replace(',', '.');
+  v = parseFloat(v); if (!(v > 0)) return toast('Digite um valor');
+  FB.setDoc(FB.doc(FB.db, 'config', 'indicacao'), {valor: Math.round(v * 100) / 100}).then(() => toast('Desconto salvo ✓')).catch(erro);
 }
 
 window.addEventListener('fb-pronto', () => {
