@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#22211f">
+<meta name="theme-color" content="#151514">
 <meta name="robots" content="noindex">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -141,6 +141,8 @@ nav svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;st
 textarea{width:100%;font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px 12px;outline:none;resize:vertical;min-height:70px}
 textarea:focus{border-color:var(--pri)}
 </style>
+<style>.senha{position:relative}.senha input{padding-right:46px}.senha .olho{position:absolute;right:4px;top:50%;transform:translateY(-50%);border:none;background:none;color:var(--tx2);width:38px;height:38px;display:flex;align-items:center;justify-content:center;border-radius:8px}.senha .olho svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}</style>
+<style>.olho{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;cursor:pointer}.olho svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}</style>
 </head>
 <body>
 <script>
@@ -150,13 +152,19 @@ window.addEventListener('appinstalled', () => { pedidoInstalar = null; document.
 async function instalarApp(){ if (!pedidoInstalar) return; pedidoInstalar.prompt(); await pedidoInstalar.userChoice; pedidoInstalar = null; document.body.classList.remove('pode-instalar'); }
 if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 </script>
+<script>
+const OLHO_AB = '<svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const OLHO_FE = '<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7c1.9 0 3.6-.6 5-1.4M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+function campoSenha(id, extra){ return `<div class="senha"><input id="${id}" type="password" ${extra || ''}><button type="button" class="olho" aria-label="Mostrar senha" onclick="verSenha('${id}', this)">${OLHO_AB}</button></div>`; }
+function verSenha(id, b){ const i = document.getElementById(id); const ver = i.type === 'password'; i.type = ver ? 'text' : 'password'; b.innerHTML = ver ? OLHO_FE : OLHO_AB; b.setAttribute('aria-label', ver ? 'Esconder senha' : 'Mostrar senha'); i.focus(); }
+</script>
 <div id="app"><div class="carregando">Carregando…</div></div>
 <div id="modal"></div>
 <script>
 const ADMIN = 'admin@gustavosolucoes.com';
 const DOMINIO = 'gustavosolucoes.com';
 const DIA = 86400000;
-let APPS = [], CLIS = [], filtro = 'todos', busca = '', unsubs = [], msgLogin = '', aberto = null;
+let SENHAS = {}, APPS = [], CLIS = [], filtro = 'todos', busca = '', unsubs = [], msgLogin = '', aberto = null;
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -167,7 +175,9 @@ const dataBR = t => t ? new Date(t).toLocaleDateString('pt-BR') : '—';
 const fmt = n => (Math.round((n || 0) * 100) / 100).toLocaleString('pt-BR', {style:'currency', currency:'BRL'});
 const soNum = s => String(s || '').replace(/\D/g, '');
 const iniciais = n => String(n || '?').trim().split(/\s+/).slice(0, 2).map(p => p[0]).join('').toUpperCase();
+function corBarra(){ const esc = document.documentElement.dataset.theme === 'dark'; document.querySelector('meta[name=theme-color]').content = esc ? '#151514' : '#f5f4f0'; document.documentElement.style.colorScheme = esc ? 'dark' : 'light'; }
 try { document.documentElement.dataset.theme = localStorage.getItem('gs_tema_painel') === 'claro' ? 'light' : 'dark'; } catch(e) { document.documentElement.dataset.theme = 'dark'; }
+corBarra();
 
 function abrir(html){ $('modal').innerHTML = `<div class="ov" onclick="if(event.target===this)fechar()"><div class="sheet">${html}</div></div>`; }
 function fechar(){ $('modal').innerHTML = ''; }
@@ -187,7 +197,7 @@ function telaLogin(){
     <p class="sb" style="text-align:center;margin:0 0 16px">Área do dono</p>
     ${msgLogin ? `<div class="msg">${msgLogin}</div>` : ''}
     <label>E-mail</label><input id="lE" type="email" autocomplete="username" value="${ADMIN}">
-    <label>Senha</label><input id="lS" type="password" autocomplete="current-password">
+    <label>Senha</label>${campoSenha('lS', 'autocomplete="current-password"')}
     <button class="btn p w" id="lB" style="margin-top:16px">Entrar</button>
     <div style="text-align:center;margin-top:10px"><button class="btn so-instalar" onclick="instalarApp()">📲 Instalar o painel</button></div>
   </div></div>`;
@@ -204,6 +214,7 @@ function iniciar(){
   unsubs.forEach(u => u()); unsubs = [];
   unsubs.push(FB.onSnapshot(FB.collection(FB.db, 'apps'), s => { APPS = s.docs.map(d => ({id: d.id, ...d.data()})); render(); }, erro));
   unsubs.push(FB.onSnapshot(FB.collection(FB.db, 'clientes'), s => { CLIS = s.docs.map(d => ({id: d.id, ...d.data()})); render(); }, erro));
+  unsubs.push(FB.onSnapshot(FB.collection(FB.db, 'senhas'), s => { SENHAS = {}; s.docs.forEach(d => SENHAS[d.id] = d.data().senha); if (aberto) render(); }, e => console.error(e)));
 }
 const appDe = id => APPS.find(a => a.id === id) || {id, nome: id, url: ''};
 const nomeApp = id => appDe(id).nome;
@@ -288,7 +299,7 @@ function telaCliente(c){
     `<button class="btn" onclick="editarCobranca('${c.id}')">Editar</button>`,
     `<div class="info" style="border-radius:10px;overflow:hidden;margin-top:8px"><div><div class="l">Mensalidade</div><div class="v">${c.valor ? fmt(c.valor) : '—'}</div></div><div><div class="l">Vence todo dia</div><div class="v">${c.vencimento || '—'}</div></div></div>${c.notas ? `<div class="avprev" style="background:var(--bg);color:var(--tx)">📝 ${esc(c.notas)}</div>` : ''}`);
   const acesso =
-    acao('🔑', 'Trocar senha', 'Cria uma senha nova. A antiga para de funcionar e o app do cliente pede para entrar de novo. Os dados não mudam.', `<button class="btn" onclick="novaSenha('${c.id}')">Trocar senha</button>`) +
+    acao('🔑', 'Trocar senha', 'Cria uma senha nova (fica guardada aqui no cadastro). A antiga para de funcionar e o app do cliente pede para entrar de novo. Os dados não mudam.', `<button class="btn" onclick="novaSenha('${c.id}')">Trocar senha</button>`) +
     acao('✏️', 'Editar dados', 'Nome do cliente e WhatsApp.', `<button class="btn" onclick="editarDados('${c.id}')">Editar</button>`) +
     acao('🗑️', 'Remover cliente', 'Apaga o cliente do painel e o login para de funcionar. Para só pausar, use <b>Bloquear</b>.', `<button class="btn d" onclick="remover('${c.id}')">Remover</button>`);
   return topo() + `<div class="wrap">
@@ -296,7 +307,8 @@ function telaCliente(c){
     <div class="card"><div class="pad row" style="gap:12px"><div class="av" style="width:52px;height:52px;font-size:18px">${esc(iniciais(c.nome))}</div>
       <div style="flex:1;min-width:0"><div class="nm" style="font-size:18px">${esc(c.nome)}</div><div class="sb">${esc(a.nome)}</div></div>${pill(s)}</div>
       <div class="info"><div><div class="l">Usuário</div><div class="v">${esc(c.usuario)}</div></div><div><div class="l">WhatsApp</div><div class="v">${esc(c.whats || '—')}</div></div>
-      <div><div class="l">Cliente desde</div><div class="v">${dataBR(c.criadoEm)}</div></div><div><div class="l">${c.status === 'ativo' ? 'Oficial desde' : 'Teste até'}</div><div class="v">${dataBR(c.status === 'ativo' ? c.ativadoEm : c.fimTeste)}</div></div></div>
+      <div><div class="l">Cliente desde</div><div class="v">${dataBR(c.criadoEm)}</div></div><div><div class="l">${c.status === 'ativo' ? 'Oficial desde' : 'Teste até'}</div><div class="v">${dataBR(c.status === 'ativo' ? c.ativadoEm : c.fimTeste)}</div></div>
+      <div style="grid-column:1 / -1"><div class="l">Senha</div>${SENHAS[c.id] ? `<div class="row" style="justify-content:space-between"><div class="v" id="senhaTxt" data-s="${esc(SENHAS[c.id])}" style="letter-spacing:.08em">••••••••</div><div class="row"><button class="olho" style="position:static;transform:none;border:none;background:none;color:var(--tx2)" aria-label="Mostrar senha" onclick="verSenhaCli(this)">${OLHO_AB}</button><button class="btn s" onclick="copiarSenha('${c.id}')">Copiar</button></div></div>` : `<div class="sb" style="margin-top:2px">Não registrada. Use <b>Trocar senha</b> uma vez para ela ficar guardada aqui.</div>`}</div></div>
       ${a.url ? `<div class="pad"><a class="btn w" style="display:block;text-align:center;text-decoration:none" href="${esc(a.url)}" target="_blank">🔗 Abrir o app (${esc(a.url.replace(/^https?:\/\//, ''))})</a></div>` : ''}
     </div>
     <div class="secao">Situação</div><div class="card">${sitAcoes}</div>
@@ -305,7 +317,9 @@ function telaCliente(c){
     <div class="secao">Acesso</div><div class="card">${acesso}</div>
   </div>`;
 }
-function mudarTema(){ const t = document.documentElement.dataset.theme === 'dark' ? 'claro' : 'escuro'; try { localStorage.setItem('gs_tema_painel', t); } catch(e) {} document.documentElement.dataset.theme = t === 'escuro' ? 'dark' : 'light'; }
+function verSenhaCli(b){ const t = $('senhaTxt'); const ver = t.textContent.startsWith('•'); t.textContent = ver ? t.dataset.s : '••••••••'; b.innerHTML = ver ? OLHO_FE : OLHO_AB; }
+function copiarSenha(id){ const s = SENHAS[id]; if (!s) return; (navigator.clipboard ? navigator.clipboard.writeText(s) : Promise.reject()).then(() => toast('Senha copiada')).catch(() => toast('Senha: ' + s)); }
+function mudarTema(){ const t = document.documentElement.dataset.theme === 'dark' ? 'claro' : 'escuro'; try { localStorage.setItem('gs_tema_painel', t); } catch(e) {} document.documentElement.dataset.theme = t === 'escuro' ? 'dark' : 'light'; corBarra(); }
 function sair(){ unsubs.forEach(u => u()); unsubs = []; aberto = null; FB.signOut(FB.auth); }
 
 /* ---------- ações de situação ---------- */
@@ -365,8 +379,8 @@ function textoAcesso(c, senha){
 }
 function mandarAcesso(id){
   const c = cli(id);
-  abrir(cab('Mandar acesso') + `<p class="sb" style="line-height:1.45;margin-top:0">Por segurança, o painel não guarda senhas. Digite a senha que você criou (ou deixe em branco).</p>
-    <label>Senha do cliente</label><input id="maS" placeholder="opcional"><button class="btn g w" style="margin-top:14px" id="maOk">📲 Abrir no WhatsApp</button>`);
+  abrir(cab('Mandar acesso') + `<p class="sb" style="line-height:1.45;margin-top:0">${SENHAS[c.id] ? 'A senha já vem preenchida. Se não quiser mandar a senha, apague o campo.' : 'A senha deste cliente não está guardada. Digite a senha (ou deixe em branco).'}</p>
+    <label>Senha do cliente</label><input id="maS" placeholder="opcional" value="${esc(SENHAS[c.id] || '')}"><button class="btn g w" style="margin-top:14px" id="maOk">📲 Abrir no WhatsApp</button>`);
   $('maOk').onclick = () => { wa(c.whats, textoAcesso(c, $('maS').value.trim())); fechar(); };
 }
 function msgPronta(id){
@@ -429,10 +443,11 @@ function novoCliente(){
       b.set(FB.doc(FB.db, 'clientes', cid), novo);
       b.set(uref, {email, cliente: cid});
       b.set(FB.doc(FB.db, 'acessos', uid), {cliente: cid});
+      b.set(FB.doc(FB.db, 'senhas', cid), {senha, em: agora});
       await b.commit();
       const c = {id: cid, ...novo};
       abrir(cab('Cliente criado ✓') + `<div class="ok-box">Usuário: <b>${esc(usuario)}</b><br>Senha: <b>${esc(senha)}</b><br>Teste: ${dias} dias (até ${dataBR(novo.fimTeste)})</div>
-        <p class="sb" style="margin:10px 0">⚠️ Anote a senha: o painel não guarda senhas.</p>
+        <p class="sb" style="margin:10px 0">A senha fica guardada no cadastro do cliente (só você vê).</p>
         ${whats ? `<button class="btn g w" id="cZap">📲 Mandar acesso no WhatsApp</button>` : `<a class="btn g w" style="display:block;text-align:center;text-decoration:none" href="https://wa.me/?text=${encodeURIComponent(textoAcesso(c, senha))}" target="_blank">📲 Mandar acesso no WhatsApp</a>`}
         <button class="btn w" style="margin-top:10px" onclick="fechar();abrirCli('${cid}')">Abrir cadastro do cliente</button>`);
       if (whats) $('cZap').onclick = () => wa(whats, textoAcesso(c, senha));
@@ -454,6 +469,7 @@ function novaSenha(id){
       antigos.forEach(a => b.delete(FB.doc(FB.db, 'acessos', a)));
       b.set(FB.doc(FB.db, 'acessos', uid), {cliente: id});
       b.set(FB.doc(FB.db, 'usuarios', c.app + '_' + c.usuario), {email, cliente: id});
+      b.set(FB.doc(FB.db, 'senhas', id), {senha, em: Date.now()});
       await b.commit();
       abrir(cab('Senha trocada ✓') + `<div class="ok-box">Usuário: <b>${esc(c.usuario)}</b><br>Senha nova: <b>${esc(senha)}</b></div>
         ${c.whats ? `<button class="btn g w" style="margin-top:12px" id="sZap">📲 Mandar no WhatsApp</button>` : ''}<button class="btn w" style="margin-top:10px" onclick="fechar()">Fechar</button>`);
@@ -470,6 +486,7 @@ function remover(id){
         antigos.forEach(a => b.delete(FB.doc(FB.db, 'acessos', a)));
         b.delete(FB.doc(FB.db, 'usuarios', c.app + '_' + c.usuario));
         b.delete(cliRef(id));
+        b.delete(FB.doc(FB.db, 'senhas', id));
         await b.commit(); aberto = null; toast('Cliente removido');
       } catch(e) { erro(e); }
     });
